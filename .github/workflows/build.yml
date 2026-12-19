@@ -43,10 +43,13 @@ jobs:
           sudo apt-get install -y -q libegl1 libxkbcommon0 libportaudio2 \
             cmake ninja-build libssl-dev libplist-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
+            gstreamer1.0-plugins-ugly gstreamer1.0-tools
           pip install -r pc/requirements.txt zeroconf
       - name: End-to-end test with fake phone
         run: python pc/tests/test_stream.py
+      - name: AirPlay RTP receiver test
+        run: python pc/tests/test_airplay_stream.py
       - name: Build UxPlay (Linux)
         run: |
           git init -q /tmp/uxplay && cd /tmp/uxplay
@@ -121,7 +124,8 @@ jobs:
           $required = "appsrc","queue","decodebin","h264parse","h265parse","avdec_h264","avdec_h265",
             "avdec_aac","avdec_alac","aacparse","videoconvert","videoscale","videoflip",
             "d3d11videosink","wasapisink","autovideosink","autoaudiosink","audioconvert",
-            "audioresample","volume","level","jpegdec","imagefreeze","textoverlay","playbin"
+            "audioresample","volume","level","jpegdec","imagefreeze","textoverlay","playbin",
+            "rtph264pay","rtpL16pay","udpsink"
           $missing = @()
           foreach ($e in $required) {
             & "$root\bin\gst-inspect-1.0.exe" --exists $e

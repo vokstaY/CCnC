@@ -1,6 +1,7 @@
 """Окно программы CCnC для ПК."""
 import sys
 import threading
+import time
 
 from PySide6.QtCore import QObject, QPoint, QRect, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter
@@ -117,6 +118,9 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("CCnC", "CCnC")
         self.client: StreamClient | None = None
         self._resized_for_video = False
+        self._landscape = False
+        self.airplay_view = False     # в окне сейчас показывается iPhone
+        self._airplay_client = "iPhone"
 
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
@@ -134,6 +138,8 @@ class MainWindow(QMainWindow):
         self.diag_ready.connect(self._on_diag_ready)
         self._fill_networks()
         self._on_airplay_state(airplay.OFF, "")
+        self.airplay_idle = QTimer(self, interval=500, timeout=self._check_airplay_idle)
+        self.airplay_idle.start()
         if self.airplay.available and self.settings.value("airplay_enabled", "false") == "true":
             self.airplay.start()
 
@@ -267,6 +273,15 @@ class MainWindow(QMainWindow):
 
     def _on_airplay_state(self, state: str, detail: str):
         name = self.airplay.name
+        stream = self.airplay.stream
+        if state == airplay.STARTING and stream is not None:
+            stream.frame_ready.connect(self._on_airplay_frame)
+            stream.stats.connect(self._on_airplay_stats)
+            stream.audio.volume = self.volume.value() / 100
+        if state == airplay.CONNECTED:
+            self._airplay_client = detail or "iPhone"
+            if self.airplay_view:
+                self.setWindowTitle(f"{self._airplay_client} — CCnC")
         on = state in (airplay.STARTING, airplay.READY, airplay.CONNECTED)
         self.airplay_btn.setText("Выключить" if on else "Включить")
         self.airplay_btn.setObjectName("airplayOn" if on else "")
@@ -281,9 +296,9 @@ class MainWindow(QMainWindow):
         elif state == airplay.READY:
             ip = f" (сеть {self.airplay.announced_ip})" if self.airplay.announced_ip else ""
             text = (f"Ждём iPhone{ip}: Пункт управления → «Повтор экрана» → «{name}». "
-                    "Видео откроется в отдельном окне (Alt+Enter — полный экран).")
+                    "Картинка и звук появятся в этом окне.")
         elif state == airplay.CONNECTED:
-            text = f"Подключён: {detail}. Звук и громкость регулируются на iPhone."
+            text = f"Подключён: {detail}."
         elif state == airplay.ERROR:
             text = detail or "Ошибка AirPlay."
         else:
@@ -349,7 +364,7 @@ class MainWindow(QMainWindow):
         bar = QHBoxLayout(self.toolbar)
         bar.setContentsMargins(10, 6, 10, 6)
         self.disconnect_btn = QPushButton("Отключить")
-        self.disconnect_btn.clicked.connect(lambda: self.disconnect_phone())
+        self.disconnect_btn.clicked.connect(self._disconnect_clicked)
         self.fullscreen_btn = QPushButton("Во весь экран")
         self.fullscreen_btn.clicked.connect(self.toggle_fullscreen)
         self.mute_btn = QPushButton("🔊")
@@ -373,8 +388,65 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.toolbar)
         return page
 
+    # ---------- iPhone (AirPlay) в окне просмотра ----------
+    def _on_airplay_frame(self, img: QImage):
+        if self.client is not None:
+            return  # окно занято Android-телефоном
+        if not self.airplay_view:
+            self.airplay_view = True
+            self._resized_for_video = False
+            self.setWindowTitle(f"{self._airplay_client} — CCnC")
+            self.info_label.setText("")
+            stream = self.airplay.stream
+            err = stream.audio.error if stream else None
+            self.mute_btn.setEnabled(err is None)
+            self.volume.setEnabled(err is None)
+            if err:
+                self.mute_btn.setText("🔇")
+                self.mute_btn.setToolTip(err)
+            else:
+                self._sync_mute_button()
+            self.stack.setCurrentIndex(1)
+        self._on_frame(img)
+
+    def _on_airplay_stats(self, text: str):
+        if self.airplay_view:
+            self._on_stats(text)
+
+    def _check_airplay_idle(self):
+        """iPhone закончил повтор экрана — возвращаемся на главный экран."""
+        if not self.airplay_view:
+            return
+        stream = self.airplay.stream
+        idle = stream is None or time.monotonic() - stream.last_frame_time > 1.5
+        if idle and self.airplay.state != airplay.CONNECTED:
+            self._leave_airplay_view()
+
+    def _leave_airplay_view(self):
+        self.airplay_view = False
+        self._exit_fullscreen()
+        self.stack.setCurrentIndex(0)
+        self.setWindowTitle(APP_TITLE)
+        self.resize(480, 760)
+        self._scan()
+
+    def _disconnect_clicked(self):
+        if self.airplay_view:
+            self._leave_airplay_view()
+            self.airplay.restart()  # разрывает соединение с iPhone
+        else:
+            self.disconnect_phone()
+
+    def _audio(self):
+        if self.client is not None:
+            return self.client.audio
+        if self.airplay_view and self.airplay.stream is not None:
+            return self.airplay.stream.audio
+        return None
+
     # ---------- подключение ----------
     def _connect(self, host: str, port: int):
+        self.airplay_view = False
         self.disconnect_phone(show_page=False)
         self.settings.setValue("last_ip", host)
         self.ip_edit.setText(host)
@@ -422,8 +494,12 @@ class MainWindow(QMainWindow):
 
     def _on_frame(self, img: QImage):
         self.video.set_image(img)
-        if not self._resized_for_video and not self.isFullScreen() and not self.isMaximized():
+        landscape = img.width() > img.height()
+        changed = not self._resized_for_video or landscape != self._landscape
+        if changed and not self.isFullScreen() and not self.isMaximized():
+            # подгоняем окно под картинку при первом кадре и при повороте телефона
             self._resized_for_video = True
+            self._landscape = landscape
             self._fit_window_to(img.width(), img.height())
 
     def _fit_window_to(self, w: int, h: int):
@@ -453,12 +529,14 @@ class MainWindow(QMainWindow):
 
     # ---------- звук и экран ----------
     def _toggle_mute(self):
-        if self.client:
-            self.client.audio.muted = not self.client.audio.muted
+        audio = self._audio()
+        if audio:
+            audio.muted = not audio.muted
         self._sync_mute_button()
 
     def _sync_mute_button(self):
-        muted = bool(self.client and self.client.audio.muted) or self.volume.value() == 0
+        audio = self._audio()
+        muted = bool(audio and audio.muted) or self.volume.value() == 0
         self.mute_btn.setText("🔇" if muted else "🔊")
         self.mute_btn.setToolTip("Включить звук" if muted else "Выключить звук")
 
@@ -466,6 +544,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("volume", value)
         if self.client:
             self.client.audio.volume = value / 100
+        if self.airplay.stream is not None:
+            self.airplay.stream.audio.volume = value / 100
         self._sync_mute_button()
 
     def toggle_fullscreen(self):

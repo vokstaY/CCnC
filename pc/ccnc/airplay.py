@@ -1,8 +1,9 @@
 """Приём AirPlay («Повтор экрана») с iPhone/iPad через встроенный UxPlay.
 
 UxPlay (https://github.com/FDH2/UxPlay, GPL-3.0) запускается отдельным процессом:
-он объявляет ПК в сети через mDNS, принимает картинку и звук и показывает их
-в собственном окне. CCnC только запускает/останавливает его и показывает статус.
+он объявляет ПК в сети через mDNS, принимает и расшифровывает поток iPhone и
+пересылает картинку и звук по RTP на localhost, где их показывает окно CCnC
+(см. airplay_stream.py). Здесь — запуск/остановка UxPlay и его состояние.
 """
 import ipaddress
 import os
@@ -18,6 +19,8 @@ from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
+
+from .airplay_stream import AirPlayStream
 
 IS_WINDOWS = sys.platform == "win32"
 EXE_NAME = "uxplay.exe" if IS_WINDOWS else "uxplay"
@@ -148,6 +151,7 @@ class AirPlayReceiver(QObject):
         self.ip = ""          # IP, в котором объявлять приёмник ("" — пусть решает UxPlay)
         self.announced_ip = ""
         self._proc: subprocess.Popen | None = None
+        self.stream: AirPlayStream | None = None
         self._log: deque[str] = deque(maxlen=400)
         self._lock = threading.Lock()
 
@@ -162,8 +166,10 @@ class AirPlayReceiver(QObject):
     def command(self) -> list[str]:
         cmd = [str(self.exe), "-n", self.name, "-nh", "-nohold"]
         if IS_WINDOWS:
-            # d3d11: работает и на старых видеокартах; Alt+Enter — полный экран.
+            # Видео и звук идут в окно CCnC по RTP; эти выводы — запасные (обложки и т.п.).
             cmd += ["-vs", "d3d11videosink", "-as", "wasapisink"]
+        if self.stream is not None:
+            cmd += self.stream.uxplay_args()
         # дополнительные ключи uxplay для опытных (например, "-vs d3d12videosink -fs")
         cmd += shlex.split(os.environ.get("CCNC_UXPLAY_ARGS", ""), posix=not IS_WINDOWS)
         if not IS_WINDOWS and shutil.which("stdbuf"):
@@ -183,6 +189,11 @@ class AirPlayReceiver(QObject):
         env = _bundle_env(self.exe)
         if self.ip:
             env["UXPLAY_MDNS_IPV4"] = self.ip
+        try:
+            self.stream = AirPlayStream()
+        except OSError as e:
+            self._set(ERROR, f"Не удалось открыть порты для видео: {e}")
+            return
         kwargs = {}
         if IS_WINDOWS:
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -197,8 +208,11 @@ class AirPlayReceiver(QObject):
                 **kwargs,
             )
         except OSError as e:
+            self.stream.stop()
+            self.stream = None
             self._set(ERROR, f"Не удалось запустить AirPlay: {e}")
             return
+        self.stream.start()
         self._proc = proc
         self._set(STARTING, "")
         threading.Thread(target=self._read, args=(proc,), daemon=True).start()
@@ -206,6 +220,9 @@ class AirPlayReceiver(QObject):
     def stop(self):
         with self._lock:
             proc, self._proc = self._proc, None
+            stream, self.stream = self.stream, None
+        if stream is not None:
+            stream.stop()
         if proc is not None:
             try:
                 proc.terminate()
@@ -215,6 +232,11 @@ class AirPlayReceiver(QObject):
             except OSError:
                 pass
         self._set(OFF, "")
+
+    def restart(self):
+        """Отключает iPhone: UxPlay перезапускается и снова ждёт подключения."""
+        self.stop()
+        self.start()
 
     def _read(self, proc: subprocess.Popen):
         assert proc.stdout is not None
@@ -236,8 +258,12 @@ class AirPlayReceiver(QObject):
         code = proc.wait()
         with self._lock:
             unexpected = proc is self._proc
+            stream = None
             if unexpected:
                 self._proc = None
+                stream, self.stream = self.stream, None
+        if stream is not None:
+            stream.stop()
         if unexpected:
             tail = "\n".join(list(self._log)[-6:])
             self._set(ERROR, f"AirPlay остановился (код {code}).\n{tail}".strip())
