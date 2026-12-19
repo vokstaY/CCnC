@@ -61,9 +61,12 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed --name CCnC
           --collect-binaries av --collect-submodules av
           main.py
-      - name: Smoke test (import)
+      - name: Smoke test (built EXE)
         working-directory: pc
-        run: python -c "import ccnc.app, ccnc.stream; print('ok')"
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/CCnC.exe -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "EXE self-test failed: $($p.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
           name: CCnC-windows
