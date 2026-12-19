@@ -4,7 +4,9 @@ UxPlay (https://github.com/FDH2/UxPlay, GPL-3.0) запускается отде
 он объявляет ПК в сети через mDNS, принимает картинку и звук и показывает их
 в собственном окне. CCnC только запускает/останавливает его и показывает статус.
 """
+import ipaddress
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -26,6 +28,7 @@ OFF, STARTING, READY, CONNECTED, ERROR = "off", "starting", "ready", "connected"
 _RE_READY = re.compile(r"Initialized server socket")
 _RE_CLIENT = re.compile(r"connection request from (.+?) \((.*?)\)")
 _RE_CLOSED = re.compile(r"Connection closed on socket")
+_RE_IP = re.compile(r"mDNS: using IPv4 address ([0-9.]+)")
 
 
 def app_dir() -> Path:
@@ -51,6 +54,48 @@ def receiver_name() -> str:
     """Имя, под которым ПК виден в «Повторе экрана» на iPhone."""
     host = socket.gethostname().split(".")[0] or "PC"
     return f"CCnC ({host})"
+
+
+_BAD_IFACE = ("vpn", "radmin", "hamachi", "zerotier", "tailscale", "wireguard", "wintun", "openvpn",
+              "tap", "tun", "vgate", "vethernet", "hyper-v", "virtualbox", "vmware", "vmnet", "wsl",
+              "docker", "loopback", "npcap", "bluetooth", "local area connection*",
+              "подключение по локальной сети*")
+_GOOD_IFACE = ("wi-fi", "wifi", "wlan", "wireless", "беспровод", "ethernet", "eth", "en")
+
+
+def _iface_score(name: str, ip: str) -> int:
+    low = name.lower()
+    score = 0
+    if any(b in low for b in _BAD_IFACE):
+        score -= 100
+    if ipaddress.ip_address(ip).is_private:
+        score += 10
+    if any(low.startswith(g) or g in low for g in _GOOD_IFACE[:5]) or low.startswith(_GOOD_IFACE[5:]):
+        score += 5
+    return score
+
+
+def lan_interfaces() -> list[tuple[str, str]]:
+    """Сети, в которых можно объявить приёмник: [(ip, имя адаптера)], лучшая — первая."""
+    try:
+        import psutil
+        addrs, stats = psutil.net_if_addrs(), psutil.net_if_stats()
+    except Exception:
+        return []
+    out = []
+    for name, items in addrs.items():
+        st = stats.get(name)
+        if st is not None and not st.isup:
+            continue
+        for a in items:
+            if a.family != socket.AF_INET:
+                continue
+            ip = ipaddress.ip_address(a.address)
+            if ip.is_loopback or ip.is_link_local:
+                continue
+            out.append((a.address, name))
+    out.sort(key=lambda t: -_iface_score(t[1], t[0]))
+    return out
 
 
 def _bundle_env(exe: Path) -> dict:
@@ -100,8 +145,10 @@ class AirPlayReceiver(QObject):
         self.exe = exe if exe is not None else find_uxplay()
         self.name = receiver_name()
         self.state = OFF
+        self.ip = ""          # IP, в котором объявлять приёмник ("" — пусть решает UxPlay)
+        self.announced_ip = ""
         self._proc: subprocess.Popen | None = None
-        self._log: deque[str] = deque(maxlen=12)
+        self._log: deque[str] = deque(maxlen=400)
         self._lock = threading.Lock()
 
     @property
@@ -132,6 +179,10 @@ class AirPlayReceiver(QObject):
             return
         _kill_stale(self.exe)
         self._log.clear()
+        self.announced_ip = ""
+        env = _bundle_env(self.exe)
+        if self.ip:
+            env["UXPLAY_MDNS_IPV4"] = self.ip
         kwargs = {}
         if IS_WINDOWS:
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -142,7 +193,7 @@ class AirPlayReceiver(QObject):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 cwd=str(self.exe.parent),
-                env=_bundle_env(self.exe),
+                env=env,
                 **kwargs,
             )
         except OSError as e:
@@ -174,6 +225,8 @@ class AirPlayReceiver(QObject):
             self._log.append(line)
             if proc is not self._proc:
                 continue
+            if m := _RE_IP.search(line):
+                self.announced_ip = m.group(1)
             if _RE_READY.search(line):
                 self._set(READY, "")
             elif m := _RE_CLIENT.search(line):
@@ -192,3 +245,52 @@ class AirPlayReceiver(QObject):
     def _set(self, state: str, detail: str):
         self.state = state
         self.state_changed.emit(state, detail)
+
+    def diagnostics(self) -> str:
+        """Текст для «Скопировать журнал»: всё, что нужно, чтобы понять, почему iPhone не видит ПК."""
+        from . import __version__
+        lines = [
+            f"CCnC {__version__} · {platform.platform()}",
+            f"Имя приёмника: {self.name}",
+            f"uxplay: {self.exe or 'не найден'}",
+            f"Состояние: {self.state} · выбранная сеть: {self.ip or 'авто'} · объявлен IP: {self.announced_ip or '?'}",
+            "",
+            "Сети (лучшая сверху):",
+        ]
+        lines += [f"  {ip:15}  {name}  (оценка {_iface_score(name, ip)})" for ip, name in lan_interfaces()]
+        proc = self._proc
+        if proc is not None:
+            try:
+                import psutil
+                conns = psutil.Process(proc.pid).net_connections(kind="inet")
+                ports = sorted({f"{c.type.name[5:]} {c.laddr.port}" for c in conns if c.laddr})
+                lines += ["", "Порты uxplay: " + (", ".join(ports) or "нет")]
+            except Exception as e:
+                lines += ["", f"Порты uxplay: не удалось узнать ({e})"]
+        if IS_WINDOWS:
+            lines += ["", _windows_network_report(self.exe)]
+        lines += ["", "Журнал uxplay:"] + list(self._log)
+        return "\n".join(lines)
+
+
+def _windows_network_report(exe: Path | None) -> str:
+    """Профили сетей Windows и правила брандмауэра для uxplay.exe (только чтение)."""
+    ps = (
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+        "Get-NetConnectionProfile | ForEach-Object { 'Профиль: ' + $_.InterfaceAlias + ' = ' + $_.NetworkCategory };"
+        "Get-NetFirewallApplicationFilter | Where-Object Program -like '*uxplay*' | ForEach-Object {"
+        " $r = $_ | Get-NetFirewallRule;"
+        " 'Брандмауэр: ' + $r.DisplayName + ' | ' + $r.Direction + ' ' + $r.Action + ' | вкл=' + $r.Enabled"
+        " + ' | профили=' + $r.Profile + ' | ' + $_.Program }"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        text = out.stdout.decode("utf-8", "replace").strip()
+        if "Брандмауэр" not in text:
+            text += "\nБрандмауэр: правил для uxplay.exe нет"
+        return text
+    except Exception as e:
+        return f"Сеть/брандмауэр: не удалось узнать ({e})"

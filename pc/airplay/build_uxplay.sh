@@ -16,7 +16,7 @@ cd "$WORK/src"
 git remote add origin https://github.com/FDH2/UxPlay.git
 git fetch -q --depth 1 origin "$COMMIT"
 git checkout -q FETCH_HEAD
-git apply --ignore-whitespace "$HERE/uxplay-unbuffered.patch"
+git apply --ignore-whitespace "$HERE/uxplay-ccnc.patch"
 # свой mDNS внутри UxPlay (по умолчанию с 1.74): Bonjour на ПК не нужен
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
@@ -50,7 +50,7 @@ done
 
 # Лицензии: UxPlay — GPL-3.0, GStreamer/FFmpeg — LGPL и др.
 cp LICENSE "$OUT/licenses/UxPlay-LICENSE.txt"
-cp "$HERE/uxplay-unbuffered.patch" "$OUT/licenses/"
+cp "$HERE/uxplay-ccnc.patch" "$OUT/licenses/"
 for pkg in gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav ffmpeg libplist openssl glib2; do
   d="$PREFIX/share/licenses/$pkg"
   [ -d "$d" ] && cp -r "$d" "$OUT/licenses/$pkg"
@@ -59,7 +59,7 @@ cat > "$OUT/README.txt" <<TXT
 Модуль AirPlay для CCnC.
 
 uxplay.exe собран из UxPlay (https://github.com/FDH2/UxPlay), лицензия GPL-3.0,
-коммит $COMMIT, с маленьким патчем licenses/uxplay-unbuffered.patch (небуферизованный вывод в консоль).
+коммит $COMMIT, с маленьким патчем licenses/uxplay-ccnc.patch (вывод без буфера, выбор сети для mDNS).
 Исходный код UxPlay: https://github.com/FDH2/UxPlay/tree/$COMMIT
 Библиотеки GStreamer, FFmpeg, GLib и др. взяты из MSYS2 (https://packages.msys2.org),
 их лицензии — в папке licenses.

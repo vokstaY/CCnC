@@ -5,7 +5,7 @@ import threading
 from PySide6.QtCore import QObject, QPoint, QRect, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -26,6 +26,7 @@ QLabel#subtitle, QLabel#hint { color: #9a9ca5; }
 QListWidget { background: #1e2128; border: 1px solid #2b2f38; border-radius: 10px; padding: 6px; color: #e8e8ea; }
 QListWidget::item { padding: 12px; border-radius: 8px; }
 QListWidget::item:selected { background: #2e6bff; color: white; }
+QComboBox { background: #15171c; border: 1px solid #2b2f38; border-radius: 6px; padding: 5px 8px; color: #e8e8ea; }
 QLineEdit { background: #1e2128; border: 1px solid #2b2f38; border-radius: 8px; padding: 8px; color: #e8e8ea; }
 QPushButton { background: #2b2f38; color: #e8e8ea; border: none; border-radius: 8px; padding: 9px 16px; }
 QPushButton:hover { background: #363b46; }
@@ -107,6 +108,8 @@ class DiscoveryWorker(QObject):
 
 
 class MainWindow(QMainWindow):
+    diag_ready = Signal(str)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_TITLE)
@@ -128,6 +131,8 @@ class MainWindow(QMainWindow):
 
         self.airplay = airplay.AirPlayReceiver()
         self.airplay.state_changed.connect(self._on_airplay_state)
+        self.diag_ready.connect(self._on_diag_ready)
+        self._fill_networks()
         self._on_airplay_state(airplay.OFF, "")
         if self.airplay.available and self.settings.value("airplay_enabled", "false") == "true":
             self.airplay.start()
@@ -206,7 +211,50 @@ class MainWindow(QMainWindow):
         self.airplay_label.setWordWrap(True)
         self.airplay_label.setMinimumHeight(self.airplay_label.fontMetrics().lineSpacing() * 3 + 4)
         v.addWidget(self.airplay_label)
+        row2 = QHBoxLayout()
+        row2.addWidget(QLabel("Сеть:", objectName="hint"))
+        self.network_combo = QComboBox()
+        self.network_combo.setToolTip("В какой сети объявлять ПК для iPhone. Выберите Wi-Fi/Ethernet, где iPhone, а не VPN.")
+        self.network_combo.activated.connect(self._network_changed)
+        row2.addWidget(self.network_combo, 1)
+        self.log_btn = QPushButton("Журнал")
+        self.log_btn.setToolTip("Скопировать журнал AirPlay для отправки разработчику")
+        self.log_btn.clicked.connect(self._copy_airplay_log)
+        row2.addWidget(self.log_btn)
+        v.addLayout(row2)
         return box
+
+    def _fill_networks(self):
+        saved = self.settings.value("airplay_ip", "")
+        nets = airplay.lan_interfaces()
+        self.network_combo.clear()
+        for ip, name in nets:
+            self.network_combo.addItem(f"{name} — {ip}", ip)
+        if saved and saved not in [ip for ip, _ in nets]:
+            self.network_combo.addItem(f"{saved} (нет сейчас)", saved)
+        idx = self.network_combo.findData(saved) if saved else 0
+        self.network_combo.setCurrentIndex(max(idx, 0))
+        self.airplay.ip = self.network_combo.currentData() or ""
+
+    def _network_changed(self, _index: int):
+        ip = self.network_combo.currentData() or ""
+        self.settings.setValue("airplay_ip", ip)
+        if ip != self.airplay.ip:
+            self.airplay.ip = ip
+            if self.airplay.running:
+                self.airplay.stop()
+                self.airplay.start()
+
+    def _copy_airplay_log(self):
+        self.log_btn.setEnabled(False)
+        self.log_btn.setText("Собираем…")
+        threading.Thread(target=lambda: self.diag_ready.emit(self.airplay.diagnostics()), daemon=True).start()
+
+    def _on_diag_ready(self, text: str):
+        QApplication.clipboard().setText(text)
+        self.log_btn.setEnabled(True)
+        self.log_btn.setText("Журнал")
+        QMessageBox.information(self, "CCnC", "Журнал AirPlay скопирован. Вставьте его в сообщение (Ctrl+V).")
 
     def _toggle_airplay(self):
         if self.airplay.running:
@@ -214,6 +262,7 @@ class MainWindow(QMainWindow):
             self.settings.setValue("airplay_enabled", "false")
         else:
             self.settings.setValue("airplay_enabled", "true")
+            self._fill_networks()
             self.airplay.start()
 
     def _on_airplay_state(self, state: str, detail: str):
@@ -230,7 +279,8 @@ class MainWindow(QMainWindow):
         elif state == airplay.STARTING:
             text = "Запускаем приём AirPlay…"
         elif state == airplay.READY:
-            text = (f"Ждём iPhone: Пункт управления → «Повтор экрана» → «{name}». "
+            ip = f" (сеть {self.airplay.announced_ip})" if self.airplay.announced_ip else ""
+            text = (f"Ждём iPhone{ip}: Пункт управления → «Повтор экрана» → «{name}». "
                     "Видео откроется в отдельном окне (Alt+Enter — полный экран).")
         elif state == airplay.CONNECTED:
             text = f"Подключён: {detail}. Звук и громкость регулируются на iPhone."
