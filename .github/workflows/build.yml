@@ -1,0 +1,87 @@
+name: Build
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../CCnC.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CCnC-android
+          path: CCnC.apk
+
+  pc-test:
+    name: PC app tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libxkbcommon0 libportaudio2
+          pip install -r pc/requirements.txt
+      - name: End-to-end test with fake phone
+        run: python pc/tests/test_stream.py
+
+  windows:
+    name: Windows EXE
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -r pc/requirements.txt pyinstaller
+      - name: Build EXE
+        working-directory: pc
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name CCnC
+          --collect-binaries av --collect-submodules av
+          main.py
+      - name: Smoke test (import)
+        working-directory: pc
+        run: python -c "import ccnc.app, ccnc.stream; print('ok')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CCnC-windows
+          path: pc/dist/CCnC.exe
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, windows, pc-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            CCnC.apk
+            CCnC.exe

@@ -1,0 +1,335 @@
+package com.ccnc.mirror
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import android.view.Display
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+
+class StreamService : Service() {
+
+    sealed class State {
+        object Idle : State()
+        data class Waiting(val ips: List<String>) : State()
+        data class Streaming(val peer: String) : State()
+        data class Error(val message: String) : State()
+    }
+
+    private lateinit var control: Handler
+    private lateinit var controlThread: HandlerThread
+
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var encoder: ScreenEncoder? = null
+    private var audio: AudioCapture? = null
+    @Volatile
+    private var session: ClientSession? = null
+    private var serverSocket: ServerSocket? = null
+    private var discovery: DiscoveryResponder? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    private var audioEnabled = true
+    private var maxSide = 1920
+    private var bitRate = 8_000_000
+    private var dpi = 320
+    private var currentSize: Pair<Int, Int>? = null
+    private lateinit var deviceName: String
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY) return
+            // Поворот экрана: перезапускаем кодировщик с новыми размерами.
+            val size = captureSize()
+            if (size != currentSize && session != null) {
+                try {
+                    encoder?.start(size.first, size.second)
+                    currentSize = size
+                } catch (e: Exception) {
+                    Log.w(TAG, "encoder restart failed", e)
+                    session?.close()
+                }
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        controlThread = HandlerThread("ccnc-control").also { it.start() }
+        control = Handler(controlThread.looper)
+        deviceName = NetUtil.deviceName(this)
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action != ACTION_START || projection != null) return START_NOT_STICKY
+
+        // На Android 14+ startForeground обязан быть вызван ДО getMediaProjection.
+        startForeground(
+            NOTIFICATION_ID,
+            buildNotification("Ожидание подключения ПК…"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        )
+
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        @Suppress("DEPRECATION")
+        val data: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO, true) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        maxSide = intent.getIntExtra(EXTRA_MAX_SIDE, 1920)
+        bitRate = if (maxSide >= 1920) 8_000_000 else 4_000_000
+
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val p = if (data != null) mpm.getMediaProjection(resultCode, data) else null
+        if (p == null) {
+            setState(State.Error("Нет разрешения на запись экрана"))
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        projection = p
+        control.post { startCapture(p) }
+        return START_NOT_STICKY
+    }
+
+    private fun startCapture(p: MediaProjection) {
+        try {
+            p.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    control.post { stopSelf() }
+                }
+            }, control)
+
+            dpi = resources.displayMetrics.densityDpi
+            val size = captureSize()
+            currentSize = size
+            virtualDisplay = p.createVirtualDisplay(
+                "CCnC", size.first, size.second, dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, null, null, control
+            )
+            getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, control)
+
+            val wifi = applicationContext.getSystemService(WifiManager::class.java)
+            multicastLock = wifi.createMulticastLock("ccnc").apply { setReferenceCounted(false); acquire() }
+            wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ccnc")
+                .apply { setReferenceCounted(false); acquire() }
+
+            discovery = DiscoveryResponder(deviceName) { session != null }.also { it.start() }
+            Thread({ acceptLoop() }, "ccnc-server").start()
+            setState(State.Waiting(NetUtil.localIpv4Addresses()))
+        } catch (e: Exception) {
+            Log.e(TAG, "start failed", e)
+            setState(State.Error("Не удалось запустить: ${e.message}"))
+            stopSelf()
+        }
+    }
+
+    private fun acceptLoop() {
+        try {
+            val server = ServerSocket()
+            server.reuseAddress = true
+            server.bind(InetSocketAddress(Protocol.STREAM_PORT))
+            serverSocket = server
+            while (!server.isClosed) {
+                val socket = server.accept()
+                socket.tcpNoDelay = true
+                val s = ClientSession(socket) { closed -> control.post { onSessionClosed(closed) } }
+                if (!s.readHello()) {
+                    socket.close()
+                    continue
+                }
+                control.post { startSession(s) }
+            }
+        } catch (e: Exception) {
+            if (serverSocket?.isClosed != true) {
+                Log.e(TAG, "server failed", e)
+                control.post {
+                    setState(State.Error("Порт ${Protocol.STREAM_PORT} занят или сеть недоступна"))
+                }
+            }
+        }
+    }
+
+    private fun startSession(s: ClientSession) {
+        val vd = virtualDisplay
+        if (session != null || vd == null || s.isClosed) {
+            // Уже идёт трансляция на другой ПК — новое подключение отклоняем.
+            s.close()
+            return
+        }
+        session = s
+        s.sendHello(deviceName, if (audioEnabled) Protocol.FLAG_AUDIO else 0)
+        s.watchDisconnect()
+
+        val size = captureSize()
+        currentSize = size
+        val enc = ScreenEncoder(
+            vd, dpi, bitRate,
+            sink = { type, pts, data, len -> s.send(type, pts, data, len) },
+            onSize = { w, h -> s.sendSize(w, h) },
+        )
+        try {
+            enc.start(size.first, size.second)
+        } catch (e: Exception) {
+            Log.e(TAG, "encoder start failed", e)
+            setState(State.Error("Кодировщик видео не запустился: ${e.message}"))
+            s.close()
+            return
+        }
+        encoder = enc
+
+        if (audioEnabled) {
+            val projection = projection ?: return
+            val a = AudioCapture(projection) { pts, data, len -> s.send(Protocol.TYPE_AUDIO_PCM, pts, data, len) }
+            if (a.start()) audio = a
+        }
+        setState(State.Streaming(s.peerName))
+    }
+
+    private fun onSessionClosed(s: ClientSession) {
+        if (session !== s) return
+        audio?.stop()
+        audio = null
+        encoder?.stop()
+        encoder = null
+        session = null
+        if (projection != null) setState(State.Waiting(NetUtil.localIpv4Addresses()))
+    }
+
+    /** Размер картинки: как у экрана, но длинная сторона не больше maxSide, кратно 8. */
+    private fun captureSize(): Pair<Int, Int> {
+        val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val p = Point()
+        @Suppress("DEPRECATION")
+        display.getRealSize(p)
+        val longSide = maxOf(p.x, p.y)
+        val scale = if (longSide > maxSide) maxSide.toDouble() / longSide else 1.0
+        val w = ((p.x * scale).toInt() / 8) * 8
+        val h = ((p.y * scale).toInt() / 8) * 8
+        return Pair(maxOf(w, 8), maxOf(h, 8))
+    }
+
+    override fun onDestroy() {
+        val done = Object()
+        control.post {
+            try {
+                getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+            } catch (_: Exception) {
+            }
+            session?.let { onSessionClosed(it); it.close() }
+            try { serverSocket?.close() } catch (_: Exception) {}
+            discovery?.shutdown()
+            virtualDisplay?.release()
+            virtualDisplay = null
+            projection?.stop()
+            projection = null
+            multicastLock?.release()
+            wifiLock?.release()
+            synchronized(done) { done.notifyAll() }
+        }
+        synchronized(done) {
+            try { done.wait(2000) } catch (_: InterruptedException) {}
+        }
+        controlThread.quitSafely()
+        if (state !is State.Error) setState(State.Idle)
+        super.onDestroy()
+    }
+
+    private fun setState(s: State) {
+        state = s
+        val text = when (s) {
+            is State.Waiting -> "Ожидание подключения ПК…"
+            is State.Streaming -> "Трансляция на «${s.peer}»"
+            is State.Error -> s.message
+            State.Idle -> null
+        }
+        if (text != null && projection != null) {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
+        }
+        mainHandler.post { listener?.invoke(s) }
+    }
+
+    private fun createChannel() {
+        val channel = NotificationChannel(CHANNEL_ID, "Трансляция", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, StreamService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("CCnC")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Остановить", stop).build())
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "CCnC"
+        private const val CHANNEL_ID = "stream"
+        private const val NOTIFICATION_ID = 1
+
+        const val ACTION_START = "com.ccnc.mirror.START"
+        const val ACTION_STOP = "com.ccnc.mirror.STOP"
+        const val EXTRA_RESULT_CODE = "code"
+        const val EXTRA_RESULT_DATA = "data"
+        const val EXTRA_AUDIO = "audio"
+        const val EXTRA_MAX_SIDE = "maxSide"
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        @Volatile
+        var state: State = State.Idle
+            private set
+
+        /** Слушатель для экрана приложения; вызывается в главном потоке. */
+        var listener: ((State) -> Unit)? = null
+
+        fun start(context: Context, resultCode: Int, data: Intent, audio: Boolean, maxSide: Int) {
+            val i = Intent(context, StreamService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_RESULT_DATA, data)
+                .putExtra(EXTRA_AUDIO, audio)
+                .putExtra(EXTRA_MAX_SIDE, maxSide)
+            context.startForegroundService(i)
+        }
+
+        fun stop(context: Context) {
+            context.startService(Intent(context, StreamService::class.java).setAction(ACTION_STOP))
+        }
+    }
+}
