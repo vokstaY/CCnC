@@ -21,21 +21,46 @@ git apply --ignore-whitespace "$HERE/uxplay-ccnc.patch"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 
+# --- Минимальный FFmpeg и gst-libav ---
+# gst-libav из MSYS2 тянет полный FFmpeg с десятками кодеков (>100 МБ DLL), а UxPlay
+# нужны только декодеры звука AAC-ELD (зеркалирование) и ALAC (музыка). Видео он не
+# декодирует: H.264 уходит по RTP в CCnC. Поэтому собираем FFmpeg только с ними и
+# gst-libav той же версии, что и GStreamer из MSYS2.
+FF_VER="$(pacman -Si "${MINGW_PACKAGE_PREFIX}-ffmpeg" | awk -F': *' '/^Version/{print $2; exit}')"
+FF_VER="${FF_VER#*:}"; FF_VER="${FF_VER%-*}"   # "1:8.0.1-2" -> "8.0.1"
+GST_VER="$(pkg-config --modversion gstreamer-1.0)"
+FF="$WORK/ffmpeg-prefix"
+echo "== FFmpeg $FF_VER (минимальный), gst-libav $GST_VER"
+git clone -q --depth 1 -b "n$FF_VER" https://github.com/FFmpeg/FFmpeg.git "$WORK/ffmpeg"
+(cd "$WORK/ffmpeg" && ./configure --prefix="$FF" --enable-shared --disable-static \
+   --disable-programs --disable-doc --disable-everything --disable-autodetect --disable-network \
+   --disable-avdevice --disable-swscale --disable-x86asm \
+   --enable-decoder=aac,aac_latm,alac --enable-parser=aac && make -j"$(nproc)" && make install) > "$WORK/ffmpeg.log" 2>&1 \
+  || { tail -50 "$WORK/ffmpeg.log"; exit 1; }
+git clone -q --depth 1 --filter=blob:none --sparse -b "$GST_VER" https://github.com/GStreamer/gstreamer.git "$WORK/gst"
+(cd "$WORK/gst" && git sparse-checkout set subprojects/gst-libav)
+PKG_CONFIG_PATH="$FF/lib/pkgconfig:${PKG_CONFIG_PATH:-}" meson setup "$WORK/gst-libav-build" \
+  "$WORK/gst/subprojects/gst-libav" --buildtype=release -Ddoc=disabled -Dtests=disabled
+ninja -C "$WORK/gst-libav-build"
+
 mkdir -p "$OUT/bin" "$OUT/lib/gstreamer-1.0" "$OUT/libexec/gstreamer-1.0" "$OUT/licenses"
+cp "$FF"/bin/*.dll "$OUT/bin/"
+cp "$WORK/gst-libav-build/ext/libav/libgstlibav.dll" "$OUT/lib/gstreamer-1.0/"
 cp build/uxplay.exe "$OUT/bin/"
 cp "$PREFIX/bin/gst-inspect-1.0.exe" "$OUT/bin/"
 cp "$PREFIX/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$OUT/libexec/gstreamer-1.0/"
 
-# Плагины GStreamer, которые использует UxPlay для зеркалирования экрана и звука.
-PLUGINS="coreelements app playback typefindfunctions videoconvertscale videofilter videorate
-  audioconvert audioresample volume level autodetect directsound wasapi wasapi2 d3d11 d3d12
-  videoparsersbad audioparsers libav jpeg imagefreeze pango rtp rtpmanager udp isomp4"
+# Плагины GStreamer для режима RTP: UxPlay ничего не показывает сам, а только
+# пакует видео в RTP и декодирует звук. playback и autodetect он проверяет при запуске.
+PLUGINS="coreelements app playback typefindfunctions autodetect videoparsersbad audioparsers
+  rtp udp audioconvert audioresample volume"
 for p in $PLUGINS; do
   f="$PREFIX/lib/gstreamer-1.0/libgst$p.dll"
   if [ -f "$f" ]; then cp "$f" "$OUT/lib/gstreamer-1.0/"; else echo "warning: нет плагина $p"; fi
 done
 
 # Все DLL из MSYS2, от которых зависят uxplay и плагины.
+export PATH="$OUT/bin:$PATH"
 while :; do
   added=0
   for f in "$OUT"/bin/*.exe "$OUT"/bin/*.dll "$OUT"/lib/gstreamer-1.0/*.dll "$OUT"/libexec/gstreamer-1.0/*.exe; do
@@ -51,7 +76,9 @@ done
 # Лицензии: UxPlay — GPL-3.0, GStreamer/FFmpeg — LGPL и др.
 cp LICENSE "$OUT/licenses/UxPlay-LICENSE.txt"
 cp "$HERE/uxplay-ccnc.patch" "$OUT/licenses/"
-for pkg in gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav ffmpeg libplist openssl glib2; do
+cp "$WORK/ffmpeg/COPYING.LGPLv2.1" "$OUT/licenses/FFmpeg-LGPL-2.1.txt"
+cp "$WORK/gst/subprojects/gst-libav/COPYING" "$OUT/licenses/gst-libav-COPYING.txt"
+for pkg in gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad libplist openssl glib2; do
   d="$PREFIX/share/licenses/$pkg"
   [ -d "$d" ] && cp -r "$d" "$OUT/licenses/$pkg"
 done
@@ -61,8 +88,12 @@ cat > "$OUT/README.txt" <<TXT
 uxplay.exe собран из UxPlay (https://github.com/FDH2/UxPlay), лицензия GPL-3.0,
 коммит $COMMIT, с маленьким патчем licenses/uxplay-ccnc.patch (вывод без буфера, выбор сети для mDNS).
 Исходный код UxPlay: https://github.com/FDH2/UxPlay/tree/$COMMIT
-Библиотеки GStreamer, FFmpeg, GLib и др. взяты из MSYS2 (https://packages.msys2.org),
-их лицензии — в папке licenses.
+FFmpeg $FF_VER (LGPL-2.1) собран из https://github.com/FFmpeg/FFmpeg/tree/n$FF_VER только с декодерами
+AAC и ALAC, gst-libav $GST_VER — из https://github.com/GStreamer/gstreamer/tree/$GST_VER/subprojects/gst-libav
+(параметры сборки — в pc/airplay/build_uxplay.sh репозитория CCnC). GStreamer, GLib и остальные
+библиотеки взяты из MSYS2 (https://packages.msys2.org). Лицензии — в папке licenses.
 TXT
 
+echo "== Самые большие файлы:"
+(cd "$OUT" && find . -type f -printf '%s %p\n' | sort -rn | head -25 | awk '{printf "%8.1f MB  %s\n", $1/1048576, $2}')
 echo "== Готово: $OUT ($(du -sh "$OUT" | cut -f1), $(ls "$OUT/bin" | wc -l) файлов в bin)"

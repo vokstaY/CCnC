@@ -6,11 +6,19 @@ def selftest() -> int:
     try:
         import av
         import sounddevice  # noqa: F401  (подтягивает PortAudio)
-        from PySide6.QtGui import QImage  # noqa: F401
+        from PySide6.QtWidgets import QApplication, QLabel
 
         av.CodecContext.create("h264", "r")
+        app = QApplication(["CCnC"])  # проверяет, что платформенный плагин Qt на месте
+        label = QLabel("CCnC")
+        label.show()
+        app.processEvents()
+        label.close()
         return 0
     except Exception:
+        import traceback
+
+        traceback.print_exc()
         return 1
 
 

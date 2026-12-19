@@ -8,3 +8,4 @@ pc/dist/
 .DS_Store
 pc/package/
 pc/uxplay/
+!pc/ccnc.spec
