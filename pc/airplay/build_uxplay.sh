@@ -16,7 +16,7 @@ cd "$WORK/src"
 git remote add origin https://github.com/FDH2/UxPlay.git
 git fetch -q --depth 1 origin "$COMMIT"
 git checkout -q FETCH_HEAD
-git apply "$HERE/uxplay-unbuffered.patch"
+git apply --ignore-whitespace "$HERE/uxplay-unbuffered.patch"
 # свой mDNS внутри UxPlay (по умолчанию с 1.74): Bonjour на ПК не нужен
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
