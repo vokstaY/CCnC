@@ -34,7 +34,7 @@ echo "== FFmpeg $FF_VER (минимальный), gst-libav $GST_VER"
 git clone -q --depth 1 -b "n$FF_VER" https://github.com/FFmpeg/FFmpeg.git "$WORK/ffmpeg"
 (cd "$WORK/ffmpeg" && ./configure --prefix="$FF" --enable-shared --disable-static \
    --disable-programs --disable-doc --disable-everything --disable-autodetect --disable-network \
-   --disable-avdevice --disable-swscale --disable-postproc --disable-x86asm \
+   --disable-avdevice --disable-swscale --disable-x86asm \
    --enable-decoder=aac,aac_latm,alac --enable-parser=aac && make -j"$(nproc)" && make install) > "$WORK/ffmpeg.log" 2>&1 \
   || { tail -50 "$WORK/ffmpeg.log"; exit 1; }
 git clone -q --depth 1 --filter=blob:none --sparse -b "$GST_VER" https://github.com/GStreamer/gstreamer.git "$WORK/gst"
