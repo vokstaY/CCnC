@@ -80,6 +80,7 @@ jobs:
         working-directory: pc
         run: >
           pyinstaller --noconfirm --onefile --windowed --name CCnC
+          --icon assets/ccnc.ico
           --collect-binaries av --collect-submodules av
           main.py
       - name: Smoke test (built EXE)
