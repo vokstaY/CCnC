@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from . import __version__
 from . import airplay
 from .discovery import Device, discover
+from .icon import app_icon
 from .protocol import STREAM_PORT
 from .stream import StreamClient
 
@@ -577,6 +578,7 @@ class MainWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("CCnC")
+    app.setWindowIcon(app_icon())
     app.setStyleSheet(STYLE)
     w = MainWindow()
     w.show()

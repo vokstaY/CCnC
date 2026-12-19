@@ -27,5 +27,6 @@ exe = EXE(
     pyz, a.scripts, a.binaries, a.datas, [],
     name="CCnC",
     console=False,
+    icon="assets/ccnc.ico",
     upx=False,
 )
