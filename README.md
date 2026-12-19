@@ -61,7 +61,7 @@ cd pc
 pip install -r requirements.txt
 python main.py
 ```
-EXE для Windows: `pyinstaller --onefile --windowed --name CCnC --collect-binaries av --collect-submodules av main.py`.
+EXE для Windows: `cd pc && pyinstaller --noconfirm ccnc.spec` (без лишних частей Qt).
 
 **Модуль AirPlay:** в [MSYS2](https://www.msys2.org) (UCRT64) поставьте пакеты из `.github/workflows/build.yml`
 и выполните `bash pc/airplay/build_uxplay.sh pc/uxplay`. На Linux можно поставить `uxplay` из репозитория дистрибутива,

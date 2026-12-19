@@ -78,10 +78,7 @@ jobs:
         run: pip install -r pc/requirements.txt pyinstaller zeroconf
       - name: Build EXE
         working-directory: pc
-        run: >
-          pyinstaller --noconfirm --onefile --windowed --name CCnC
-          --collect-binaries av --collect-submodules av
-          main.py
+        run: pyinstaller --noconfirm ccnc.spec
       - name: Smoke test (built EXE)
         working-directory: pc
         shell: pwsh
