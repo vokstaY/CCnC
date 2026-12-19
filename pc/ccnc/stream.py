@@ -22,12 +22,13 @@ AV_CODEC_FLAG_LOW_DELAY = 1 << 19
 class AudioPlayer:
     """Небольшой джиттер-буфер поверх sounddevice с ограничением задержки."""
 
-    BYTES_PER_SEC = P.AUDIO_SAMPLE_RATE * P.AUDIO_CHANNELS * 2
-    START_BYTES = BYTES_PER_SEC * 40 // 1000    # начинаем играть, накопив 40 мс
-    MAX_BYTES = BYTES_PER_SEC * 250 // 1000     # больше 250 мс — отстаём, срезаем
-    TRIM_TO_BYTES = BYTES_PER_SEC * 60 // 1000
-
-    def __init__(self):
+    def __init__(self, sample_rate: int = P.AUDIO_SAMPLE_RATE, channels: int = P.AUDIO_CHANNELS):
+        self.sample_rate = sample_rate
+        self.channels = channels
+        bps = sample_rate * channels * 2
+        self.START_BYTES = bps * 40 // 1000     # начинаем играть, накопив 40 мс
+        self.MAX_BYTES = bps * 250 // 1000      # больше 250 мс — отстаём, срезаем
+        self.TRIM_TO_BYTES = bps * 60 // 1000
         self._buf = bytearray()
         self._lock = threading.Lock()
         self._playing = False
@@ -46,10 +47,10 @@ class AudioPlayer:
             return
         try:
             self._stream = sd.RawOutputStream(
-                samplerate=P.AUDIO_SAMPLE_RATE,
-                channels=P.AUDIO_CHANNELS,
+                samplerate=self.sample_rate,
+                channels=self.channels,
                 dtype="int16",
-                blocksize=480,
+                blocksize=self.sample_rate // 100,
                 latency="low",
                 callback=self._callback,
             )
@@ -77,11 +78,11 @@ class AudioPlayer:
             self._buf += data
             if len(self._buf) > self.MAX_BYTES:
                 cut = len(self._buf) - self.TRIM_TO_BYTES
-                cut -= cut % 4
+                cut -= cut % (self.channels * 2)
                 del self._buf[:cut]
 
     def _callback(self, outdata, frames, _time, _status):
-        need = frames * P.AUDIO_CHANNELS * 2
+        need = frames * self.channels * 2
         with self._lock:
             if not self._playing and len(self._buf) >= self.START_BYTES:
                 self._playing = True

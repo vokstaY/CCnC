@@ -1,0 +1,322 @@
+"""Приём AirPlay («Повтор экрана») с iPhone/iPad через встроенный UxPlay.
+
+UxPlay (https://github.com/FDH2/UxPlay, GPL-3.0) запускается отдельным процессом:
+он объявляет ПК в сети через mDNS, принимает и расшифровывает поток iPhone и
+пересылает картинку и звук по RTP на localhost, где их показывает окно CCnC
+(см. airplay_stream.py). Здесь — запуск/остановка UxPlay и его состояние.
+"""
+import ipaddress
+import os
+import platform
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+from collections import deque
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+
+from .airplay_stream import AirPlayStream
+
+IS_WINDOWS = sys.platform == "win32"
+EXE_NAME = "uxplay.exe" if IS_WINDOWS else "uxplay"
+
+# Состояния приёмника
+OFF, STARTING, READY, CONNECTED, ERROR = "off", "starting", "ready", "connected", "error"
+
+_RE_READY = re.compile(r"Initialized server socket")
+_RE_CLIENT = re.compile(r"connection request from (.+?) \((.*?)\)")
+_RE_CLOSED = re.compile(r"Connection closed on socket")
+_RE_IP = re.compile(r"mDNS: using IPv4 address ([0-9.]+)")
+
+
+def app_dir() -> Path:
+    """Папка, где лежит CCnC.exe (или pc/ при запуске из исходников)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[1]
+
+
+def find_uxplay() -> Path | None:
+    """Ищет uxplay: переменная CCNC_UXPLAY → папка uxplay рядом с программой → PATH."""
+    env = os.environ.get("CCNC_UXPLAY")
+    if env and Path(env).is_file():
+        return Path(env)
+    bundled = app_dir() / "uxplay" / "bin" / EXE_NAME
+    if bundled.is_file():
+        return bundled
+    found = shutil.which("uxplay")
+    return Path(found) if found else None
+
+
+def receiver_name() -> str:
+    """Имя, под которым ПК виден в «Повторе экрана» на iPhone."""
+    host = socket.gethostname().split(".")[0] or "PC"
+    return f"CCnC ({host})"
+
+
+_BAD_IFACE = ("vpn", "radmin", "hamachi", "zerotier", "tailscale", "wireguard", "wintun", "openvpn",
+              "tap", "tun", "vgate", "vethernet", "hyper-v", "virtualbox", "vmware", "vmnet", "wsl",
+              "docker", "loopback", "npcap", "bluetooth", "local area connection*",
+              "подключение по локальной сети*")
+_GOOD_IFACE = ("wi-fi", "wifi", "wlan", "wireless", "беспровод", "ethernet", "eth", "en")
+
+
+def _iface_score(name: str, ip: str) -> int:
+    low = name.lower()
+    score = 0
+    if any(b in low for b in _BAD_IFACE):
+        score -= 100
+    if ipaddress.ip_address(ip).is_private:
+        score += 10
+    if any(low.startswith(g) or g in low for g in _GOOD_IFACE[:5]) or low.startswith(_GOOD_IFACE[5:]):
+        score += 5
+    return score
+
+
+def lan_interfaces() -> list[tuple[str, str]]:
+    """Сети, в которых можно объявить приёмник: [(ip, имя адаптера)], лучшая — первая."""
+    try:
+        import psutil
+        addrs, stats = psutil.net_if_addrs(), psutil.net_if_stats()
+    except Exception:
+        return []
+    out = []
+    for name, items in addrs.items():
+        st = stats.get(name)
+        if st is not None and not st.isup:
+            continue
+        for a in items:
+            if a.family != socket.AF_INET:
+                continue
+            ip = ipaddress.ip_address(a.address)
+            if ip.is_loopback or ip.is_link_local:
+                continue
+            out.append((a.address, name))
+    out.sort(key=lambda t: -_iface_score(t[1], t[0]))
+    return out
+
+
+def _bundle_env(exe: Path) -> dict:
+    """Переменные окружения для UxPlay из нашей поставки (свой GStreamer рядом с ним)."""
+    env = os.environ.copy()
+    root = exe.parent.parent
+    plugins = root / "lib" / "gstreamer-1.0"
+    if not plugins.is_dir():
+        return env  # системный uxplay — пусть берёт системный GStreamer
+    env["PATH"] = str(exe.parent) + os.pathsep + env.get("PATH", "")
+    env["GST_PLUGIN_SYSTEM_PATH_1_0"] = str(plugins)
+    env["GST_PLUGIN_PATH_1_0"] = ""
+    scanner = root / "libexec" / "gstreamer-1.0" / ("gst-plugin-scanner" + (".exe" if IS_WINDOWS else ""))
+    if scanner.is_file():
+        env["GST_PLUGIN_SCANNER_1_0"] = str(scanner)
+    cache = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache") / "CCnC"
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        env["GST_REGISTRY_1_0"] = str(cache / "gst-registry.bin")
+    except OSError:
+        pass
+    return env
+
+
+def _kill_stale(exe: Path):
+    """Закрывает uxplay, оставшийся от прошлого запуска CCnC (например, после сбоя)."""
+    try:
+        import psutil
+    except ImportError:
+        return
+    target = str(exe.resolve()).lower()
+    for p in psutil.process_iter(["exe"]):
+        try:
+            if (p.info["exe"] or "").lower() == target:
+                p.kill()
+        except (psutil.Error, OSError):
+            pass
+
+
+class AirPlayReceiver(QObject):
+    """Запускает UxPlay и сообщает о его состоянии сигналом state_changed(состояние, подробности)."""
+
+    state_changed = Signal(str, str)
+
+    def __init__(self, exe: Path | None = None):
+        super().__init__()
+        self.exe = exe if exe is not None else find_uxplay()
+        self.name = receiver_name()
+        self.state = OFF
+        self.ip = ""          # IP, в котором объявлять приёмник ("" — пусть решает UxPlay)
+        self.announced_ip = ""
+        self._proc: subprocess.Popen | None = None
+        self.stream: AirPlayStream | None = None
+        self._log: deque[str] = deque(maxlen=400)
+        self._lock = threading.Lock()
+
+    @property
+    def available(self) -> bool:
+        return self.exe is not None
+
+    @property
+    def running(self) -> bool:
+        return self._proc is not None
+
+    def command(self) -> list[str]:
+        cmd = [str(self.exe), "-n", self.name, "-nh", "-nohold"]
+        if IS_WINDOWS:
+            # Видео и звук идут в окно CCnC по RTP; эти выводы — запасные (обложки и т.п.).
+            cmd += ["-vs", "d3d11videosink", "-as", "wasapisink"]
+        if self.stream is not None:
+            cmd += self.stream.uxplay_args()
+        # дополнительные ключи uxplay для опытных (например, "-vs d3d12videosink -fs")
+        cmd += shlex.split(os.environ.get("CCNC_UXPLAY_ARGS", ""), posix=not IS_WINDOWS)
+        if not IS_WINDOWS and shutil.which("stdbuf"):
+            # системный uxplay буферизует вывод в канал — просим построчный
+            cmd = ["stdbuf", "-oL", "-eL"] + cmd
+        return cmd
+
+    def start(self):
+        if self._proc is not None:
+            return
+        if not self.available:
+            self._set(ERROR, "Модуль AirPlay (uxplay) не найден.")
+            return
+        _kill_stale(self.exe)
+        self._log.clear()
+        self.announced_ip = ""
+        env = _bundle_env(self.exe)
+        if self.ip:
+            env["UXPLAY_MDNS_IPV4"] = self.ip
+        try:
+            self.stream = AirPlayStream()
+        except OSError as e:
+            self._set(ERROR, f"Не удалось открыть порты для видео: {e}")
+            return
+        kwargs = {}
+        if IS_WINDOWS:
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        try:
+            proc = subprocess.Popen(
+                self.command(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                cwd=str(self.exe.parent),
+                env=env,
+                **kwargs,
+            )
+        except OSError as e:
+            self.stream.stop()
+            self.stream = None
+            self._set(ERROR, f"Не удалось запустить AirPlay: {e}")
+            return
+        self.stream.start()
+        self._proc = proc
+        self._set(STARTING, "")
+        threading.Thread(target=self._read, args=(proc,), daemon=True).start()
+
+    def stop(self):
+        with self._lock:
+            proc, self._proc = self._proc, None
+            stream, self.stream = self.stream, None
+        if stream is not None:
+            stream.stop()
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            except OSError:
+                pass
+        self._set(OFF, "")
+
+    def restart(self):
+        """Отключает iPhone: UxPlay перезапускается и снова ждёт подключения."""
+        self.stop()
+        self.start()
+
+    def _read(self, proc: subprocess.Popen):
+        assert proc.stdout is not None
+        for raw in iter(proc.stdout.readline, b""):
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            self._log.append(line)
+            if proc is not self._proc:
+                continue
+            if m := _RE_IP.search(line):
+                self.announced_ip = m.group(1)
+            if _RE_READY.search(line):
+                self._set(READY, "")
+            elif m := _RE_CLIENT.search(line):
+                self._set(CONNECTED, m.group(1))
+            elif _RE_CLOSED.search(line) and self.state == CONNECTED:
+                self._set(READY, "")
+        code = proc.wait()
+        with self._lock:
+            unexpected = proc is self._proc
+            stream = None
+            if unexpected:
+                self._proc = None
+                stream, self.stream = self.stream, None
+        if stream is not None:
+            stream.stop()
+        if unexpected:
+            tail = "\n".join(list(self._log)[-6:])
+            self._set(ERROR, f"AirPlay остановился (код {code}).\n{tail}".strip())
+
+    def _set(self, state: str, detail: str):
+        self.state = state
+        self.state_changed.emit(state, detail)
+
+    def diagnostics(self) -> str:
+        """Текст для «Скопировать журнал»: всё, что нужно, чтобы понять, почему iPhone не видит ПК."""
+        from . import __version__
+        lines = [
+            f"CCnC {__version__} · {platform.platform()}",
+            f"Имя приёмника: {self.name}",
+            f"uxplay: {self.exe or 'не найден'}",
+            f"Состояние: {self.state} · выбранная сеть: {self.ip or 'авто'} · объявлен IP: {self.announced_ip or '?'}",
+            "",
+            "Сети (лучшая сверху):",
+        ]
+        lines += [f"  {ip:15}  {name}  (оценка {_iface_score(name, ip)})" for ip, name in lan_interfaces()]
+        proc = self._proc
+        if proc is not None:
+            try:
+                import psutil
+                conns = psutil.Process(proc.pid).net_connections(kind="inet")
+                ports = sorted({f"{c.type.name[5:]} {c.laddr.port}" for c in conns if c.laddr})
+                lines += ["", "Порты uxplay: " + (", ".join(ports) or "нет")]
+            except Exception as e:
+                lines += ["", f"Порты uxplay: не удалось узнать ({e})"]
+        if IS_WINDOWS:
+            lines += ["", _windows_network_report(self.exe)]
+        lines += ["", "Журнал uxplay:"] + list(self._log)
+        return "\n".join(lines)
+
+
+def _windows_network_report(exe: Path | None) -> str:
+    """Профили сетей Windows и правила брандмауэра для uxplay.exe (только чтение)."""
+    ps = (
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+        "Get-NetConnectionProfile | ForEach-Object { 'Профиль: ' + $_.InterfaceAlias + ' = ' + $_.NetworkCategory };"
+        "Get-NetFirewallApplicationFilter | Where-Object Program -like '*uxplay*' | ForEach-Object {"
+        " $r = $_ | Get-NetFirewallRule;"
+        " 'Брандмауэр: ' + $r.DisplayName + ' | ' + $r.Direction + ' ' + $r.Action + ' | вкл=' + $r.Enabled"
+        " + ' | профили=' + $r.Profile + ' | ' + $_.Program }"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        text = out.stdout.decode("utf-8", "replace").strip()
+        if "Брандмауэр" not in text:
+            text += "\nБрандмауэр: правил для uxplay.exe нет"
+        return text
+    except Exception as e:
+        return f"Сеть/брандмауэр: не удалось узнать ({e})"
