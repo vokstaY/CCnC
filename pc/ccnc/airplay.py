@@ -165,9 +165,6 @@ class AirPlayReceiver(QObject):
 
     def command(self) -> list[str]:
         cmd = [str(self.exe), "-n", self.name, "-nh", "-nohold"]
-        if IS_WINDOWS:
-            # Видео и звук идут в окно CCnC по RTP; эти выводы — запасные (обложки и т.п.).
-            cmd += ["-vs", "d3d11videosink", "-as", "wasapisink"]
         if self.stream is not None:
             cmd += self.stream.uxplay_args()
         # дополнительные ключи uxplay для опытных (например, "-vs d3d12videosink -fs")
