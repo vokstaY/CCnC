@@ -1,0 +1,386 @@
+"""Окно программы CCnC для ПК."""
+import sys
+import threading
+
+from PySide6.QtCore import QObject, QPoint, QRect, QSettings, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter
+from PySide6.QtWidgets import (
+    QApplication, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMainWindow, QMessageBox, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from . import __version__
+from .discovery import Device, discover
+from .protocol import STREAM_PORT
+from .stream import StreamClient
+
+APP_TITLE = "CCnC — CastCastandCast"
+
+STYLE = """
+QWidget { font-size: 14px; }
+QMainWindow, #connectPage { background: #15171c; color: #e8e8ea; }
+QLabel { color: #e8e8ea; }
+QLabel#title { font-size: 30px; font-weight: 700; }
+QLabel#subtitle, QLabel#hint { color: #9a9ca5; }
+QListWidget { background: #1e2128; border: 1px solid #2b2f38; border-radius: 10px; padding: 6px; color: #e8e8ea; }
+QListWidget::item { padding: 12px; border-radius: 8px; }
+QListWidget::item:selected { background: #2e6bff; color: white; }
+QLineEdit { background: #1e2128; border: 1px solid #2b2f38; border-radius: 8px; padding: 8px; color: #e8e8ea; }
+QPushButton { background: #2b2f38; color: #e8e8ea; border: none; border-radius: 8px; padding: 9px 16px; }
+QPushButton:hover { background: #363b46; }
+QPushButton#primary { background: #2e6bff; color: white; font-weight: 600; }
+QPushButton#primary:hover { background: #4a7fff; }
+QPushButton#primary:disabled { background: #2b2f38; color: #6b6e78; }
+#toolbar { background: rgba(20, 22, 27, 220); }
+"""
+
+
+class VideoView(QWidget):
+    """Рисует последний кадр с сохранением пропорций."""
+
+    double_clicked = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self._image: QImage | None = None
+        self.message = "Подключение…"
+        self.setMinimumSize(200, 200)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+
+    def set_image(self, img: QImage):
+        self._image = img
+        self.update()
+
+    def clear(self, message: str):
+        self._image = None
+        self.message = message
+        self.update()
+
+    def frame_size(self):
+        return None if self._image is None else self._image.size()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#000000"))
+        if self._image is None:
+            p.setPen(QColor("#9a9ca5"))
+            p.setFont(QFont(self.font().family(), 13))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.message)
+            return
+        size = self._image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        x = (self.width() - size.width()) // 2
+        y = (self.height() - size.height()) // 2
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(QRect(QPoint(x, y), size), self._image)
+
+    def mouseDoubleClickEvent(self, _event):
+        self.double_clicked.emit()
+
+
+class DiscoveryWorker(QObject):
+    """Периодически ищет телефоны в фоне."""
+
+    found = Signal(list)
+
+    def __init__(self):
+        super().__init__()
+        self._busy = False
+
+    def scan(self, extra_hosts=()):
+        if self._busy:
+            return
+        self._busy = True
+
+        def run():
+            try:
+                self.found.emit(discover(1.0, tuple(extra_hosts)))
+            finally:
+                self._busy = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(APP_TITLE)
+        self.resize(480, 640)
+        self.settings = QSettings("CCnC", "CCnC")
+        self.client: StreamClient | None = None
+        self._resized_for_video = False
+
+        self.stack = QStackedWidget()
+        self.setCentralWidget(self.stack)
+        self.stack.addWidget(self._build_connect_page())
+        self.stack.addWidget(self._build_viewer_page())
+
+        self.discovery = DiscoveryWorker()
+        self.discovery.found.connect(self._on_devices)
+        self.scan_timer = QTimer(self, interval=2500, timeout=self._scan)
+        self.scan_timer.start()
+        self._scan()
+
+        fs = QAction(self, shortcut=QKeySequence("F11"), triggered=self.toggle_fullscreen)
+        esc = QAction(self, shortcut=QKeySequence("Escape"), triggered=self._exit_fullscreen)
+        self.addAction(fs)
+        self.addAction(esc)
+
+    # ---------- страница подключения ----------
+    def _build_connect_page(self) -> QWidget:
+        page = QWidget(objectName="connectPage")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(28, 28, 28, 28)
+        lay.setSpacing(10)
+
+        lay.addWidget(QLabel("CCnC", objectName="title"))
+        lay.addWidget(QLabel("CastCastandCast · экран и звук телефона на ПК", objectName="subtitle"))
+        lay.addSpacing(14)
+
+        lay.addWidget(QLabel("Найденные телефоны"))
+        self.device_list = QListWidget()
+        self.device_list.itemDoubleClicked.connect(lambda _: self._connect_selected())
+        self.device_list.itemSelectionChanged.connect(self._update_connect_button)
+        lay.addWidget(self.device_list, 1)
+
+        self.search_label = QLabel("Ищем телефоны в сети…", objectName="hint")
+        lay.addWidget(self.search_label)
+
+        self.connect_btn = QPushButton("Подключить", objectName="primary")
+        self.connect_btn.setMinimumHeight(44)
+        self.connect_btn.clicked.connect(self._connect_selected)
+        lay.addWidget(self.connect_btn)
+
+        lay.addSpacing(10)
+        lay.addWidget(QLabel("Или введите IP телефона вручную:", objectName="hint"))
+        row = QHBoxLayout()
+        self.ip_edit = QLineEdit(self.settings.value("last_ip", ""))
+        self.ip_edit.setPlaceholderText("например, 192.168.1.23")
+        self.ip_edit.returnPressed.connect(self._connect_manual)
+        manual_btn = QPushButton("Подключить по IP")
+        manual_btn.clicked.connect(self._connect_manual)
+        row.addWidget(self.ip_edit, 1)
+        row.addWidget(manual_btn)
+        lay.addLayout(row)
+
+        hint = QLabel(
+            "1. На телефоне откройте CCnC и нажмите «Начать трансляцию».\n"
+            "2. Телефон появится в списке выше.\n"
+            "По кабелю: включите на телефоне «USB-модем».",
+            objectName="hint",
+        )
+        hint.setWordWrap(True)
+        lay.addSpacing(6)
+        lay.addWidget(hint)
+        lay.addWidget(QLabel(f"v{__version__}", objectName="hint"), 0, Qt.AlignmentFlag.AlignRight)
+        self._update_connect_button()
+        return page
+
+    def _scan(self):
+        if self.stack.currentIndex() != 0:
+            return
+        last = self.settings.value("last_ip", "")
+        self.discovery.scan([last] if last else [])
+
+    def _on_devices(self, devices: list[Device]):
+        selected = self._selected_device()
+        self.device_list.clear()
+        for d in devices:
+            text = f"📱  {d.name}\n      {d.host}" + ("   · занят другим ПК" if d.busy else "")
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, d)
+            self.device_list.addItem(item)
+            if selected and selected.host == d.host:
+                item.setSelected(True)
+        if devices and not self.device_list.selectedItems():
+            self.device_list.item(0).setSelected(True)
+        self.search_label.setText(
+            f"Найдено: {len(devices)}" if devices else
+            "Телефоны не найдены. Проверьте, что трансляция на телефоне запущена и вы в одной сети."
+        )
+        self._update_connect_button()
+
+    def _selected_device(self) -> Device | None:
+        items = self.device_list.selectedItems()
+        return items[0].data(Qt.ItemDataRole.UserRole) if items else None
+
+    def _update_connect_button(self):
+        self.connect_btn.setEnabled(self._selected_device() is not None)
+
+    def _connect_selected(self):
+        d = self._selected_device()
+        if d:
+            self._connect(d.host, d.port)
+
+    def _connect_manual(self):
+        text = self.ip_edit.text().strip()
+        if not text:
+            return
+        host, _, port = text.partition(":")
+        self._connect(host, int(port) if port.isdigit() else STREAM_PORT)
+
+    # ---------- страница просмотра ----------
+    def _build_viewer_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        self.video = VideoView()
+        self.video.double_clicked.connect(self.toggle_fullscreen)
+        lay.addWidget(self.video, 1)
+
+        self.toolbar = QWidget(objectName="toolbar")
+        bar = QHBoxLayout(self.toolbar)
+        bar.setContentsMargins(10, 6, 10, 6)
+        self.disconnect_btn = QPushButton("Отключить")
+        self.disconnect_btn.clicked.connect(lambda: self.disconnect_phone())
+        self.fullscreen_btn = QPushButton("Во весь экран")
+        self.fullscreen_btn.clicked.connect(self.toggle_fullscreen)
+        self.mute_btn = QPushButton("🔊")
+        self.mute_btn.setFixedWidth(44)
+        self.mute_btn.clicked.connect(self._toggle_mute)
+        self.volume = QSlider(Qt.Orientation.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setValue(int(self.settings.value("volume", 100)))
+        self.volume.setFixedWidth(110)
+        self.volume.valueChanged.connect(self._volume_changed)
+        self.info_label = QLabel("")
+        self.info_label.setStyleSheet("color:#9a9ca5;")
+
+        bar.addWidget(self.disconnect_btn)
+        bar.addWidget(self.fullscreen_btn)
+        bar.addSpacing(8)
+        bar.addWidget(self.mute_btn)
+        bar.addWidget(self.volume)
+        bar.addStretch(1)
+        bar.addWidget(self.info_label)
+        lay.addWidget(self.toolbar)
+        return page
+
+    # ---------- подключение ----------
+    def _connect(self, host: str, port: int):
+        self.disconnect_phone(show_page=False)
+        self.settings.setValue("last_ip", host)
+        self.ip_edit.setText(host)
+        self._resized_for_video = False
+        self.video.clear(f"Подключаемся к {host}…")
+        self.info_label.setText("")
+        self.stack.setCurrentIndex(1)
+
+        c = StreamClient(host, port)
+        c.audio.volume = self.volume.value() / 100
+        c.connected.connect(self._on_connected)
+        c.frame_ready.connect(self._on_frame)
+        c.stats.connect(self._on_stats)
+        c.failed.connect(self._on_failed)
+        c.disconnected.connect(self._on_disconnected)
+        self.client = c
+        c.start()
+
+    def disconnect_phone(self, show_page: bool = True):
+        if self.client is not None:
+            c = self.client
+            self.client = None
+            for sig in (c.connected, c.frame_ready, c.stats, c.failed, c.disconnected):
+                try:
+                    sig.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+            c.stop()
+        if show_page:
+            self._exit_fullscreen()
+            self.stack.setCurrentIndex(0)
+            self._scan()
+
+    def _on_connected(self, name: str, has_audio: bool):
+        self.setWindowTitle(f"{name} — CCnC")
+        self.video.clear(f"Подключено к «{name}». Ждём картинку…")
+        self.mute_btn.setEnabled(has_audio)
+        self.volume.setEnabled(has_audio)
+        if not has_audio:
+            self.mute_btn.setText("🔇")
+            reason = self.client.audio.error if self.client else None
+            self.mute_btn.setToolTip(reason or "Звук выключен на телефоне")
+        else:
+            self._sync_mute_button()
+
+    def _on_frame(self, img: QImage):
+        self.video.set_image(img)
+        if not self._resized_for_video and not self.isFullScreen() and not self.isMaximized():
+            self._resized_for_video = True
+            self._fit_window_to(img.width(), img.height())
+
+    def _fit_window_to(self, w: int, h: int):
+        screen = self.screen().availableGeometry()
+        max_w, max_h = int(screen.width() * 0.9), int(screen.height() * 0.85)
+        scale = min(max_w / w, max_h / h, 1.0)
+        self.resize(max(320, int(w * scale)), max(240, int(h * scale) + self.toolbar.sizeHint().height()))
+
+    def _on_stats(self, text: str):
+        size = self.video.frame_size()
+        res = f"{size.width()}×{size.height()} · " if size else ""
+        self.info_label.setText(res + text)
+
+    def _on_failed(self, message: str):
+        self.disconnect_phone()
+        self.setWindowTitle(APP_TITLE)
+        self.resize(480, 640)
+        QMessageBox.warning(self, "CCnC", message)
+
+    def _on_disconnected(self):
+        if self.client is None:
+            return
+        self.disconnect_phone()
+        self.setWindowTitle(APP_TITLE)
+        self.resize(480, 640)
+        self.search_label.setText("Трансляция завершена.")
+
+    # ---------- звук и экран ----------
+    def _toggle_mute(self):
+        if self.client:
+            self.client.audio.muted = not self.client.audio.muted
+        self._sync_mute_button()
+
+    def _sync_mute_button(self):
+        muted = bool(self.client and self.client.audio.muted) or self.volume.value() == 0
+        self.mute_btn.setText("🔇" if muted else "🔊")
+        self.mute_btn.setToolTip("Включить звук" if muted else "Выключить звук")
+
+    def _volume_changed(self, value: int):
+        self.settings.setValue("volume", value)
+        if self.client:
+            self.client.audio.volume = value / 100
+        self._sync_mute_button()
+
+    def toggle_fullscreen(self):
+        if self.stack.currentIndex() != 1:
+            return
+        if self.isFullScreen():
+            self._exit_fullscreen()
+        else:
+            self.toolbar.hide()
+            self.showFullScreen()
+
+    def _exit_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        self.toolbar.show()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_M and self.stack.currentIndex() == 1:
+            self._toggle_mute()
+        else:
+            super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        self.disconnect_phone(show_page=False)
+        super().closeEvent(event)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("CCnC")
+    app.setStyleSheet(STYLE)
+    w = MainWindow()
+    w.show()
+    sys.exit(app.exec())

@@ -1,0 +1,104 @@
+"""Имитация телефона для проверки программы на ПК без Android.
+
+Запуск:  python tools/fake_phone.py
+Отвечает на поиск, шлёт тестовую картинку H.264 и тон 440 Гц.
+"""
+import math
+import socket
+import struct
+import sys
+import threading
+import time
+from fractions import Fraction
+from pathlib import Path
+
+import av
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pc"))
+from ccnc import protocol as P  # noqa: E402
+
+NAME = "Тестовый телефон"
+
+
+def discovery_responder():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("", P.DISCOVERY_PORT))
+    while True:
+        data, addr = s.recvfrom(256)
+        if data.startswith(b"CCNC?"):
+            s.sendto(f"CCNC!|{NAME}|{P.STREAM_PORT}|0".encode(), addr)
+
+
+def send(conn, lock, ptype, pts, payload):
+    with lock:
+        conn.sendall(P.PACKET_HEADER.pack(ptype, pts, len(payload)) + payload)
+
+
+def serve(conn, frames_limit=None):
+    f = conn.makefile("rb")
+    assert f.read(4) == P.MAGIC
+    _v, n = struct.unpack(">BH", f.read(3))
+    print("ПК подключился:", f.read(n).decode())
+    name = NAME.encode()
+    conn.sendall(P.MAGIC + struct.pack(">BH", 1, len(name)) + name + bytes([P.FLAG_AUDIO]))
+    lock = threading.Lock()
+    stop = threading.Event()
+
+    def audio():
+        t = 0
+        while not stop.is_set():
+            n = 480
+            x = (np.sin(2 * math.pi * 440 * (np.arange(t, t + n) / 48000)) * 3000).astype(np.int16)
+            st = np.repeat(x, 2).tobytes()
+            t += n
+            try:
+                send(conn, lock, P.TYPE_AUDIO_PCM, 0, st)
+            except OSError:
+                break
+            time.sleep(0.01)
+
+    threading.Thread(target=audio, daemon=True).start()
+    w, h = 540, 960
+    enc = av.CodecContext.create("libx264", "w")
+    enc.width, enc.height, enc.pix_fmt = w, h, "yuv420p"
+    enc.time_base = Fraction(1, 30)
+    enc.options = {"tune": "zerolatency", "preset": "ultrafast", "g": "60"}
+    send(conn, lock, P.TYPE_VIDEO_SIZE, 0, struct.pack(">ii", w, h))
+    i = 0
+    try:
+        while frames_limit is None or i < frames_limit:
+            img = np.zeros((h, w, 3), np.uint8)
+            img[:, :] = (30, 30, 40)
+            y = int((i * 8) % (h - 100))
+            img[y:y + 100, 100:440] = (46, 107, 255)
+            frame = av.VideoFrame.from_ndarray(img, format="rgb24")
+            frame.pts = i
+            for pkt in enc.encode(frame):
+                t = P.TYPE_VIDEO_KEYFRAME if pkt.is_keyframe else P.TYPE_VIDEO_FRAME
+                send(conn, lock, t, i, bytes(pkt))
+            i += 1
+            time.sleep(1 / 30)
+    except OSError:
+        pass
+    stop.set()
+    conn.close()
+    print("ПК отключился")
+
+
+def main():
+    threading.Thread(target=discovery_responder, daemon=True).start()
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("", P.STREAM_PORT))
+    srv.listen(1)
+    print(f"Жду ПК на порту {P.STREAM_PORT}…")
+    limit = int(sys.argv[1]) if len(sys.argv) > 1 else None
+    while True:
+        conn, _ = srv.accept()
+        serve(conn, limit)
+
+
+if __name__ == "__main__":
+    main()

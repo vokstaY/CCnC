@@ -1,0 +1,126 @@
+package com.ccnc.mirror
+
+import android.hardware.display.VirtualDisplay
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.util.Log
+import android.view.Surface
+
+/**
+ * Кодирует содержимое VirtualDisplay в H.264 и отдаёт пакеты в [sink].
+ * VirtualDisplay один на всю сессию MediaProjection (на Android 14+ его нельзя создать повторно),
+ * поэтому кодировщик лишь подменяет у него Surface.
+ */
+class ScreenEncoder(
+    private val display: VirtualDisplay,
+    private val dpi: Int,
+    private val bitRate: Int,
+    private val sink: (type: Int, ptsUs: Long, data: ByteArray, len: Int) -> Unit,
+    private val onSize: (width: Int, height: Int) -> Unit,
+) {
+    private var codec: MediaCodec? = null
+    private var surface: Surface? = null
+    private var thread: Thread? = null
+
+    @Volatile
+    private var running = false
+
+    @Synchronized
+    fun start(width: Int, height: Int) {
+        stopInternal()
+        val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        try {
+            c.configure(buildFormat(width, height), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (e: Exception) {
+            // Некоторые кодировщики не тянут большие размеры с нашими параметрами.
+            Log.w(TAG, "configure failed for ${width}x$height, retrying with defaults", e)
+            c.reset()
+            val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
+            f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            f.setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+            f.setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+            f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
+        val s = c.createInputSurface()
+        c.start()
+        codec = c
+        surface = s
+        display.resize(width, height, dpi)
+        display.surface = s
+        onSize(width, height)
+
+        running = true
+        thread = Thread({ drain(c) }, "ccnc-video").also { it.start() }
+    }
+
+    @Synchronized
+    fun stop() = stopInternal()
+
+    private fun stopInternal() {
+        running = false
+        thread?.let {
+            try {
+                it.join(1000)
+            } catch (_: InterruptedException) {
+            }
+        }
+        thread = null
+        try {
+            display.surface = null
+        } catch (_: Exception) {
+        }
+        codec?.let {
+            try { it.stop() } catch (_: Exception) {}
+            try { it.release() } catch (_: Exception) {}
+        }
+        codec = null
+        surface?.release()
+        surface = null
+    }
+
+    private fun buildFormat(width: Int, height: Int): MediaFormat {
+        val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
+        f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+        f.setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, 60)
+        f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
+        // Если экран статичен, всё равно слать кадры, чтобы картинка на ПК не "замерзала".
+        f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
+        f.setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
+        f.setInteger(MediaFormat.KEY_LATENCY, 0)
+        return f
+    }
+
+    private fun drain(c: MediaCodec) {
+        val info = MediaCodec.BufferInfo()
+        var bytes = ByteArray(256 * 1024)
+        try {
+            while (running) {
+                val index = c.dequeueOutputBuffer(info, 50_000)
+                if (index < 0) continue
+                val buffer = c.getOutputBuffer(index)
+                if (buffer != null && info.size > 0) {
+                    if (bytes.size < info.size) bytes = ByteArray(info.size * 2)
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    buffer.get(bytes, 0, info.size)
+                    val type = when {
+                        info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 -> Protocol.TYPE_VIDEO_CONFIG
+                        info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 -> Protocol.TYPE_VIDEO_KEYFRAME
+                        else -> Protocol.TYPE_VIDEO_FRAME
+                    }
+                    sink(type, info.presentationTimeUs, bytes, info.size)
+                }
+                c.releaseOutputBuffer(index, false)
+            }
+        } catch (e: Exception) {
+            if (running) Log.w(TAG, "video encoder loop failed", e)
+        }
+    }
+
+    companion object {
+        private const val TAG = "CCnC"
+    }
+}
