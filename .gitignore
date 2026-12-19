@@ -6,3 +6,5 @@ pc/build/
 pc/dist/
 *.spec
 .DS_Store
+pc/package/
+pc/uxplay/

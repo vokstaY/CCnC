@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from . import airplay
 from .discovery import Device, discover
 from .protocol import STREAM_PORT
 from .stream import StreamClient
@@ -32,6 +33,11 @@ QPushButton#primary { background: #2e6bff; color: white; font-weight: 600; }
 QPushButton#primary:hover { background: #4a7fff; }
 QPushButton#primary:disabled { background: #2b2f38; color: #6b6e78; }
 #toolbar { background: rgba(20, 22, 27, 220); }
+#airplayBox { background: #1e2128; border: 1px solid #2b2f38; border-radius: 10px; }
+QLabel#airplayTitle { font-weight: 600; }
+QPushButton#airplayOn { background: #1f8f4e; color: white; font-weight: 600; }
+QPushButton#airplayOn:hover { background: #27a85d; }
+QPushButton:disabled { color: #6b6e78; }
 """
 
 
@@ -104,7 +110,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_TITLE)
-        self.resize(480, 640)
+        self.resize(480, 760)
         self.settings = QSettings("CCnC", "CCnC")
         self.client: StreamClient | None = None
         self._resized_for_video = False
@@ -119,6 +125,12 @@ class MainWindow(QMainWindow):
         self.scan_timer = QTimer(self, interval=2500, timeout=self._scan)
         self.scan_timer.start()
         self._scan()
+
+        self.airplay = airplay.AirPlayReceiver()
+        self.airplay.state_changed.connect(self._on_airplay_state)
+        self._on_airplay_state(airplay.OFF, "")
+        if self.airplay.available and self.settings.value("airplay_enabled", "false") == "true":
+            self.airplay.start()
 
         fs = QAction(self, shortcut=QKeySequence("F11"), triggered=self.toggle_fullscreen)
         esc = QAction(self, shortcut=QKeySequence("Escape"), triggered=self._exit_fullscreen)
@@ -136,7 +148,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(QLabel("CastCastandCast · экран и звук телефона на ПК", objectName="subtitle"))
         lay.addSpacing(14)
 
-        lay.addWidget(QLabel("Найденные телефоны"))
+        lay.addWidget(QLabel("Android-телефоны"))
         self.device_list = QListWidget()
         self.device_list.itemDoubleClicked.connect(lambda _: self._connect_selected())
         self.device_list.itemSelectionChanged.connect(self._update_connect_button)
@@ -171,9 +183,63 @@ class MainWindow(QMainWindow):
         hint.setWordWrap(True)
         lay.addSpacing(6)
         lay.addWidget(hint)
+        lay.addSpacing(8)
+        lay.addWidget(self._build_airplay_box())
         lay.addWidget(QLabel(f"v{__version__}", objectName="hint"), 0, Qt.AlignmentFlag.AlignRight)
         self._update_connect_button()
         return page
+
+    def _build_airplay_box(self) -> QWidget:
+        box = QWidget(objectName="airplayBox")
+        box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        v = QVBoxLayout(box)
+        v.setContentsMargins(14, 12, 14, 12)
+        v.setSpacing(6)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("iPhone / iPad (AirPlay)", objectName="airplayTitle"), 1)
+        self.airplay_btn = QPushButton("Включить")
+        self.airplay_btn.setMinimumWidth(120)
+        self.airplay_btn.clicked.connect(self._toggle_airplay)
+        row.addWidget(self.airplay_btn)
+        v.addLayout(row)
+        self.airplay_label = QLabel("", objectName="hint")
+        self.airplay_label.setWordWrap(True)
+        self.airplay_label.setMinimumHeight(self.airplay_label.fontMetrics().lineSpacing() * 3 + 4)
+        v.addWidget(self.airplay_label)
+        return box
+
+    def _toggle_airplay(self):
+        if self.airplay.running:
+            self.airplay.stop()
+            self.settings.setValue("airplay_enabled", "false")
+        else:
+            self.settings.setValue("airplay_enabled", "true")
+            self.airplay.start()
+
+    def _on_airplay_state(self, state: str, detail: str):
+        name = self.airplay.name
+        on = state in (airplay.STARTING, airplay.READY, airplay.CONNECTED)
+        self.airplay_btn.setText("Выключить" if on else "Включить")
+        self.airplay_btn.setObjectName("airplayOn" if on else "")
+        self.airplay_btn.style().unpolish(self.airplay_btn)
+        self.airplay_btn.style().polish(self.airplay_btn)
+        self.airplay_btn.setEnabled(self.airplay.available)
+        if not self.airplay.available:
+            text = ("Модуль AirPlay не найден. Скачайте сборку CCnC целиком "
+                    "(рядом с CCnC.exe должна лежать папка uxplay).")
+        elif state == airplay.STARTING:
+            text = "Запускаем приём AirPlay…"
+        elif state == airplay.READY:
+            text = (f"Ждём iPhone: Пункт управления → «Повтор экрана» → «{name}». "
+                    "Видео откроется в отдельном окне (Alt+Enter — полный экран).")
+        elif state == airplay.CONNECTED:
+            text = f"Подключён: {detail}. Звук и громкость регулируются на iPhone."
+        elif state == airplay.ERROR:
+            text = detail or "Ошибка AirPlay."
+        else:
+            text = ("Транслируйте экран iPhone или iPad без приложений: включите приём, "
+                    "и ПК появится в «Повторе экрана».")
+        self.airplay_label.setText(text)
 
     def _scan(self):
         if self.stack.currentIndex() != 0:
@@ -324,7 +390,7 @@ class MainWindow(QMainWindow):
     def _on_failed(self, message: str):
         self.disconnect_phone()
         self.setWindowTitle(APP_TITLE)
-        self.resize(480, 640)
+        self.resize(480, 760)
         QMessageBox.warning(self, "CCnC", message)
 
     def _on_disconnected(self):
@@ -332,7 +398,7 @@ class MainWindow(QMainWindow):
             return
         self.disconnect_phone()
         self.setWindowTitle(APP_TITLE)
-        self.resize(480, 640)
+        self.resize(480, 760)
         self.search_label.setText("Трансляция завершена.")
 
     # ---------- звук и экран ----------
@@ -374,6 +440,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.disconnect_phone(show_page=False)
+        self.airplay.stop()
         super().closeEvent(event)
 
 

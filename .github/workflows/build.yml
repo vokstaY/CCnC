@@ -40,13 +40,31 @@ jobs:
       - name: Install
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libegl1 libxkbcommon0 libportaudio2
-          pip install -r pc/requirements.txt
+          sudo apt-get install -y -q libegl1 libxkbcommon0 libportaudio2 \
+            cmake ninja-build libssl-dev libplist-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          pip install -r pc/requirements.txt zeroconf
       - name: End-to-end test with fake phone
         run: python pc/tests/test_stream.py
+      - name: Build UxPlay (Linux)
+        run: |
+          git init -q /tmp/uxplay && cd /tmp/uxplay
+          git remote add origin https://github.com/FDH2/UxPlay.git
+          git fetch -q --depth 1 origin "$(cat $GITHUB_WORKSPACE/pc/airplay/UXPLAY_COMMIT)"
+          git checkout -q FETCH_HEAD
+          git apply $GITHUB_WORKSPACE/pc/airplay/uxplay-unbuffered.patch
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: AirPlay receiver test
+        env:
+          CCNC_UXPLAY: /tmp/uxplay/build/uxplay
+          CCNC_UXPLAY_ARGS: -vs fakesink -as fakesink
+          CCNC_REQUIRE_UXPLAY: "1"
+        run: python pc/tests/test_airplay.py
 
   windows:
-    name: Windows EXE
+    name: Windows (CCnC.exe + AirPlay)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,7 +72,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install -r pc/requirements.txt pyinstaller
+        run: pip install -r pc/requirements.txt pyinstaller zeroconf
       - name: Build EXE
         working-directory: pc
         run: >
@@ -67,10 +85,62 @@ jobs:
         run: |
           $p = Start-Process -FilePath dist/CCnC.exe -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "EXE self-test failed: $($p.ExitCode)" }
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-libplist
+            mingw-w64-ucrt-x86_64-gstreamer
+            mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good
+            mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-libav
+      - name: Build UxPlay (AirPlay module)
+        shell: msys2 {0}
+        run: bash pc/airplay/build_uxplay.sh pc/package/CCnC/uxplay
+      - name: Assemble package
+        shell: pwsh
+        run: |
+          Copy-Item pc/dist/CCnC.exe pc/package/CCnC/
+          Get-ChildItem pc/package/CCnC
+      - name: Check GStreamer plugins in package
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path pc/package/CCnC/uxplay).Path
+          $env:PATH = "$root\bin;C:\Windows\System32;C:\Windows"
+          $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$root\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_PATH_1_0 = ""
+          $env:GST_PLUGIN_SCANNER_1_0 = "$root\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+          $env:GST_REGISTRY_1_0 = "$env:RUNNER_TEMP\gst-registry.bin"
+          $required = "appsrc","queue","decodebin","h264parse","h265parse","avdec_h264","avdec_h265",
+            "avdec_aac","avdec_alac","aacparse","videoconvert","videoscale","videoflip",
+            "d3d11videosink","wasapisink","autovideosink","autoaudiosink","audioconvert",
+            "audioresample","volume","level","jpegdec","imagefreeze","textoverlay","playbin"
+          $missing = @()
+          foreach ($e in $required) {
+            & "$root\bin\gst-inspect-1.0.exe" --exists $e
+            if ($LASTEXITCODE -ne 0) { $missing += $e }
+          }
+          foreach ($e in "d3d11h264dec","d3d12videosink") {
+            & "$root\bin\gst-inspect-1.0.exe" --exists $e
+            Write-Host "optional ${e}: $(if ($LASTEXITCODE -eq 0) {'yes'} else {'no'})"
+          }
+          if ($missing) { throw "Missing GStreamer elements: $($missing -join ', ')" }
+      - name: AirPlay receiver test (packaged UxPlay)
+        env:
+          CCNC_UXPLAY: ${{ github.workspace }}\pc\package\CCnC\uxplay\bin\uxplay.exe
+          CCNC_REQUIRE_UXPLAY: "1"
+        run: python pc/tests/test_airplay.py
       - uses: actions/upload-artifact@v4
         with:
           name: CCnC-windows
-          path: pc/dist/CCnC.exe
+          path: pc/package/CCnC
 
   release:
     name: GitHub Release
@@ -82,9 +152,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          merge-multiple: true
+          name: CCnC-android
+      - uses: actions/download-artifact@v4
+        with:
+          name: CCnC-windows
+          path: CCnC
+      - name: Zip Windows package
+        run: zip -qr CCnC-windows.zip CCnC
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             CCnC.apk
-            CCnC.exe
+            CCnC-windows.zip
