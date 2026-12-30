@@ -149,16 +149,22 @@ class ArcStage(QWidget):
         p.fillRect(self.rect(), self.background)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.translate(100, self.height() / 2)
-        p.scale(8, 8)
+        k = 8  # масштаб иконки; дуги рисуем сразу крупно, иначе Qt искажает мелкие кривые
         dim, grey = "#343A46", "#596070"
         outer, inner = {"idle": (dim, TEAL), "error": (dim, grey)}.get(self.state, ("#E9ECF1", TEAL))
         for i, (r, color) in enumerate(((10, inner), (19.5, outer), (29, outer))):
-            pen = QPen(QColor(color), 5)
+            pen = QPen(QColor(color), 5 * k)
             pen.setCapStyle(Qt.PenCapStyle.FlatCap)
             p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
             p.setOpacity(self._opacity(i))
-            p.drawArc(QRectF(-r, -r, 2 * r, 2 * r), self.GAP * 16, (360 - 2 * self.GAP) * 16)
+            box = QRectF(-r * k, -r * k, 2 * r * k, 2 * r * k)
+            arc = QPainterPath()
+            arc.arcMoveTo(box, self.GAP)
+            arc.arcTo(box, self.GAP, 360 - 2 * self.GAP)
+            p.drawPath(arc)
         p.setOpacity(1)
+        p.scale(k, k)
         p.setPen(Qt.PenStyle.NoPen)
         p.translate(27, 0)
         if self.state == "found":  # квадрат стал телефоном
