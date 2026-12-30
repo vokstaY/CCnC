@@ -112,6 +112,7 @@ def sdk_tool(name: str) -> str:
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     package, layout, msix = (Path(a).resolve() for a in sys.argv[1:4])
     shutil.copytree(package, layout)
     logos(layout / "Assets")
@@ -119,11 +120,15 @@ def main():
     config = layout.parent / "priconfig.xml"
     makepri = sdk_tool("makepri.exe")
     subprocess.run([makepri, "createconfig", "/cf", config, "/dq", "ru-RU", "/o"], check=True)
+    # всё в одном resources.pri: без этого makepri выносит крупные значки в отдельные пакеты
+    config.write_bytes(re.sub(rb"<packaging>.*?</packaging>", b"", config.read_bytes(), flags=re.S))
     # индексируем только Assets: в папке программы полно посторонних файлов
     pri_root = layout.parent / "pri-root"
     shutil.copytree(layout / "Assets", pri_root / "Assets")
     subprocess.run([makepri, "new", "/pr", pri_root, "/cf", config, "/mn", layout / "AppxManifest.xml",
                     "/of", layout / "resources.pri", "/o"], check=True)
+    if list(layout.glob("resources.*.pri")):
+        sys.exit("makepri разбил ресурсы на несколько файлов")
     subprocess.run([sdk_tool("makeappx.exe"), "pack", "/d", layout, "/p", msix, "/o"],
                    check=True, stdout=subprocess.DEVNULL)
     print(f"{msix}: {msix.stat().st_size / 1e6:.1f} МБ")
