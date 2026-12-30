@@ -36,6 +36,7 @@ exe = EXE(
     name="CCnC",
     console=False,
     icon="assets/ccnc.ico",
+    manifest="ccnc.manifest",  # sharp on every screen: the Store checks for DPI awareness
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="CCnC", upx=False)
