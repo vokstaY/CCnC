@@ -19,6 +19,7 @@ def keep(entry):
 a = Analysis(
     ["main.py"],
     binaries=collect_dynamic_libs("av"),
+    datas=[("ccnc/fonts", "ccnc/fonts")],
     hiddenimports=collect_submodules("av"),
     excludes=["tkinter", "unittest", "pydoc", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick"],
 )

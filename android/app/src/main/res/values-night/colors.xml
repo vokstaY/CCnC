@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#1C1F26</color>
+    <color name="card">#272B34</color>
+    <color name="ink">#F1F3F6</color>
+    <color name="muted">#A9B0BD</color>
+    <color name="muted_small">#959DAB</color>
+    <color name="muted_on_ink">#575E6B</color>
+    <color name="link">#6FE7D8</color>
+    <color name="stage">#13151A</color>
+    <color name="switch_off">#747C8A</color>
+    <color name="ripple">#33F1F3F6</color>
+</resources>
