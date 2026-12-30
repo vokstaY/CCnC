@@ -207,13 +207,6 @@ jobs:
           Get-Content -Encoding utf8 pc/package/CCnC/licenses/THIRD-PARTY.txt, pc/package/CCnC/uxplay/licenses/MSYS2-PACKAGES.txt
           Get-ChildItem pc/package/CCnC
           "{0:N1} MB" -f ((Get-ChildItem pc/package/CCnC -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
-      - name: Signing key script (temporary check)
-        shell: powershell
-        run: |
-          ./tools/make-signing-key.ps1 -OutDir "$env:RUNNER_TEMP\key"
-          $pass = Get-Content "$env:RUNNER_TEMP\key\CCNC_KEYSTORE_PASSWORD.txt"
-          keytool -list -v -storetype PKCS12 -keystore "$env:RUNNER_TEMP\key\ccnc.pfx" -storepass $pass | Select-String "Alias","Valid","Entry type","Signature algorithm"
-          if ($LASTEXITCODE -ne 0) { throw "keytool cannot read the key" }
       - name: Check GStreamer plugins in package
         shell: pwsh
         run: |
