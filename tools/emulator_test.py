@@ -57,12 +57,24 @@ def answer_system_question():
         time.sleep(1)
 
 
+def keep_waiting(views: list[dict]):
+    """A slow emulator may say that the launcher isn't responding, on top of our app: press Wait."""
+    title = next((v["text"] for v in views if v["id"] == "android:id/alertTitle"), "")
+    wait_button = [v for v in views if v["id"] == "android:id/aerr_wait"]
+    if wait_button:
+        assert "CCnC" not in title, title
+        print("system dialog:", title, flush=True)
+        press(wait_button[0])
+
+
 def tap(view_id: str, timeout: float = 60):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if found := [v for v in screen() if v["id"] == f"{APP}:id/{view_id}"]:
+        views = screen()
+        if found := [v for v in views if v["id"] == f"{APP}:id/{view_id}"]:
             press(found[0])
             return
+        keep_waiting(views)
         time.sleep(1)
     raise AssertionError(f"{view_id} is not on the screen")
 
