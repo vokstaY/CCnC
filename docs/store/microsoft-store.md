@@ -4,11 +4,11 @@
 
 Как собрать пакет для Store:
 
-1. В [Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview) зарезервируйте имя `CCnC - CastCast&Cast`. Приложение нужно отправить в течение трёх месяцев, иначе имя пропадёт.
-2. На странице Product identity возьмите три значения и впишите в `pc/msix/identity.json`:
-   Package/Identity/Name, Package/Identity/Publisher и Package/Properties/PublisherDisplayName.
-3. Поднимите версию до 1.0.0 или выше: [версии 0.x Store не принимает](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements).
-4. Создайте релиз по [docs/release.md](../release.md) и загрузите `CCnC.msix` из него в Partner Center.
+Имя, издатель и `DisplayName` из Partner Center (Product identity) уже вписаны в `pc/msix/identity.json`.
+Версии [0.x Store не принимает](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements), поэтому первый выпуск — 1.0.0.
+Имя зарезервировано на три месяца, до конца марта 2027 года: за это время приложение нужно отправить.
+
+1. Создайте релиз по [docs/release.md](../release.md) и загрузите `CCnC.msix` из него в Partner Center.
    Подписывать его не нужно, но и установить с GitHub без подписи нельзя.
 
 При отправке Partner Center спросит, зачем нужно разрешение `runFullTrust`. Ответ:
