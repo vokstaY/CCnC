@@ -246,8 +246,9 @@ jobs:
           $pkg = Get-AppxPackage -Name $name
           if (-not $pkg) { throw "package is not registered" }
           $result = "$env:RUNNER_TEMP\msix\exit.txt"
-          $cmd = "/c `"`"$layout\CCnC.exe`" --selftest & call echo %^ERRORLEVEL% > `"$result`"`""
-          Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId CCnC -Command cmd.exe -Args $cmd
+          $script = "$env:RUNNER_TEMP\msix\selftest.cmd"
+          Set-Content -Encoding ascii $script "@start `"`" /wait `"$layout\CCnC.exe`" --selftest`r`n@echo %ERRORLEVEL%> `"$result`""
+          Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId CCnC -Command $script
           for ($i = 0; $i -lt 60 -and -not (Test-Path $result); $i++) { Start-Sleep 1 }
           if (-not (Test-Path $result)) { throw "self-test did not finish" }
           Start-Sleep 1
