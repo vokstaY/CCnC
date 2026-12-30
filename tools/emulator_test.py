@@ -27,22 +27,41 @@ def adb(*args: str, check=True) -> str:
     return r.stdout
 
 
-def find(view_id: str) -> tuple[int, int] | None:
-    """Centre of a view on the phone's screen."""
+def screen() -> list[dict]:
+    """Views on the phone's screen: id, text and centre."""
+    adb("shell", "rm", "-f", "/sdcard/ui.xml")
     adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
     xml = adb("shell", "cat", "/sdcard/ui.xml", check=False)
-    m = re.search(rf'resource-id="{APP}:id/{view_id}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
-    if not m:
-        return None
-    x1, y1, x2, y2 = map(int, m.groups())
-    return (x1 + x2) // 2, (y1 + y2) // 2
+    views = []
+    for node in re.findall(r"<node [^>]*>", xml):
+        a = dict(re.findall(r'([\w-]+)="([^"]*)"', node))
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
+        views.append({"id": a["resource-id"], "text": a["text"], "at": ((x1 + x2) // 2, (y1 + y2) // 2)})
+    return views
+
+
+def press(view: dict):
+    adb("shell", "input", "tap", *map(str, view["at"]))
+
+
+def answer_system_question():
+    """Android 14+ asks what to share even when the app has the permission; choose the entire screen."""
+    views = screen()
+    one = [v for v in views if re.search(r"(one|single) app", v["text"], re.I)]
+    entire = [v for v in views if re.search(r"entire screen", v["text"], re.I)]
+    start = [v for v in views if v["id"] == "android:id/button1"]
+    choice = entire if one and entire else one or start
+    if choice and not any(v["id"].startswith(APP) for v in views):
+        print("system question:", choice[0]["text"], flush=True)
+        press(choice[0])
+        time.sleep(1)
 
 
 def tap(view_id: str, timeout: float = 60):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if at := find(view_id):
-            adb("shell", "input", "tap", str(at[0]), str(at[1]))
+        if found := [v for v in screen() if v["id"] == f"{APP}:id/{view_id}"]:
+            press(found[0])
             return
         time.sleep(1)
     raise AssertionError(f"{view_id} is not on the screen")
@@ -85,10 +104,10 @@ def main():
     adb("install", "-r", sys.argv[1])
     for permission in ("RECORD_AUDIO", "POST_NOTIFICATIONS"):
         adb("shell", "pm", "grant", APP, f"android.permission.{permission}", check=False)
-    adb("shell", "appops", "set", APP, "PROJECT_MEDIA", "allow")  # skips the system's own question
+    adb("shell", "appops", "set", APP, "PROJECT_MEDIA", "allow")  # skips the system's own question before Android 14
     adb("shell", "am", "start", "-W", "-n", f"{APP}/.MainActivity")
     tap("toggle")
-    wait("the phone waits for a computer", server_is_up)
+    wait("the phone waits for a computer", server_is_up, timeout=120, each=answer_system_question)
     adb("forward", f"tcp:{P.STREAM_PORT}", f"tcp:{P.STREAM_PORT}")
 
     with socket.create_connection(("127.0.0.1", P.STREAM_PORT), timeout=10) as s:
@@ -126,5 +145,6 @@ if __name__ == "__main__":
     try:
         main()
     except BaseException:
+        print([(v["id"], v["text"]) for v in screen() if v["text"]])
         print(adb("logcat", "-d", "-s", "CCnC:*", "AndroidRuntime:*", check=False)[-8000:])
         raise
