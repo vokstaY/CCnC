@@ -15,10 +15,15 @@ concurrency:
 env:
   PYAV_VERSION: "19.1.0"
 
+permissions:
+  contents: read
+
 jobs:
   android:
     name: Android APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # сборки с тегом сами создают Release
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -55,9 +60,20 @@ jobs:
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           "$tools/aapt2" dump badging CCnC.apk | grep -E "^(package|targetSdk|minSdk|sdkVersion)"
           "$tools/apksigner" verify --print-certs CCnC.apk
-      - uses: actions/upload-artifact@v4
+      # Сборки с тегом v* сразу кладутся в Release: файлы Release не занимают
+      # место под артефакты (на приватном репозитории оно маленькое и кончается).
+      - name: Attach APK to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
         with:
-          retention-days: 7  # файлы надолго хранятся в Releases; место под артефакты ограничено
+          files: |
+            CCnC.apk
+            CCnC.aab
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true  # кончилось место под артефакты - это не ошибка сборки
+        with:
+          retention-days: 7
           name: CCnC-android
           path: |
             CCnC.apk
@@ -103,6 +119,8 @@ jobs:
   windows:
     name: Windows (CCnC.exe + AirPlay)
     runs-on: windows-latest
+    permissions:
+      contents: write  # сборки с тегом сами создают Release
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -208,31 +226,20 @@ jobs:
           CCNC_UXPLAY: ${{ github.workspace }}\pc\package\CCnC\uxplay\bin\uxplay.exe
           CCNC_REQUIRE_UXPLAY: "1"
         run: python pc/tests/test_airplay.py
-      - uses: actions/upload-artifact@v4
+      - name: Zip Windows package
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: Compress-Archive -Path pc/package/CCnC -DestinationPath CCnC-windows.zip
+      - name: Attach Windows package to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
         with:
-          retention-days: 7  # файлы надолго хранятся в Releases; место под артефакты ограничено
+          files: CCnC-windows.zip
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        continue-on-error: true  # кончилось место под артефакты - это не ошибка сборки
+        with:
+          retention-days: 7
           name: CCnC-windows
           path: pc/package/CCnC
 
-  release:
-    name: GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, windows, pc-test]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: CCnC-android
-      - uses: actions/download-artifact@v4
-        with:
-          name: CCnC-windows
-          path: CCnC
-      - name: Zip Windows package
-        run: zip -qr CCnC-windows.zip CCnC
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            CCnC.apk
-            CCnC-windows.zip
