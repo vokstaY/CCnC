@@ -14,10 +14,19 @@ def keep(entry):
     return not any(d in name for d in DROP)
 
 
+# winrt — пакет без __init__.py, а часть его модулей загружается из C++ по имени,
+# поэтому PyInstaller не находит их сам
+WINRT = [f"winrt.{m}" for m in (
+    "runtime", "runtime._internals", "runtime.interop", "system", "system.hresult",
+    "windows.applicationmodel.core", "windows.foundation", "windows.foundation.collections",
+    "windows.graphics", "windows.graphics.directx", "windows.graphics.directx.direct3d11",
+    "windows.graphics.directx.direct3d11.interop", "windows.media.core", "windows.media.miracast",
+    "windows.media.playback", "windows.storage.streams")]
+
 a = Analysis(
     ["main.py"],
     binaries=collect_dynamic_libs("av"),
-    hiddenimports=collect_submodules("av"),
+    hiddenimports=collect_submodules("av") + WINRT,
     excludes=["tkinter", "unittest", "pydoc", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick"],
 )
 a.binaries = [b for b in a.binaries if keep(b)]

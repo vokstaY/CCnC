@@ -76,6 +76,8 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install -r pc/requirements.txt pyinstaller zeroconf
+      - name: Miracast player test (Windows)
+        run: python pc/tests/test_miracast.py
       - name: Build EXE
         working-directory: pc
         run: pyinstaller --noconfirm ccnc.spec

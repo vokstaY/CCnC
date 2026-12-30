@@ -8,6 +8,10 @@ def selftest() -> int:
         import sounddevice  # noqa: F401  (подтягивает PortAudio)
         from PySide6.QtWidgets import QApplication, QLabel
 
+        from ccnc import miracast
+        if miracast.IS_WINDOWS and miracast.import_error:
+            raise RuntimeError(f"Miracast: {miracast.import_error}")
+
         av.CodecContext.create("h264", "r")
         app = QApplication(["CCnC"])  # проверяет, что платформенный плагин Qt на месте
         label = QLabel("CCnC")

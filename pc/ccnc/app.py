@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from . import airplay
+from . import airplay, miracast
 from .discovery import Device, discover
 from .icon import app_icon
 from .protocol import STREAM_PORT
@@ -120,8 +120,8 @@ class MainWindow(QMainWindow):
         self.client: StreamClient | None = None
         self._resized_for_video = False
         self._landscape = False
-        self.airplay_view = False     # в окне сейчас показывается iPhone
-        self._airplay_client = "iPhone"
+        self.wireless = None          # приёмник (AirPlay или Miracast), чья картинка сейчас в окне
+        self._wireless_names = {}     # приёмник → имя подключённого устройства
 
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
@@ -139,8 +139,12 @@ class MainWindow(QMainWindow):
         self.diag_ready.connect(self._on_diag_ready)
         self._fill_networks()
         self._on_airplay_state(airplay.OFF, "")
-        self.airplay_idle = QTimer(self, interval=500, timeout=self._check_airplay_idle)
-        self.airplay_idle.start()
+        self.miracast = miracast.MiracastReceiver()
+        self.miracast.state_changed.connect(self._on_miracast_state)
+        self.miracast_box.setVisible(miracast.IS_WINDOWS)
+        self._on_miracast_state(airplay.OFF, "")
+        self.wireless_idle = QTimer(self, interval=500, timeout=self._check_wireless_idle)
+        self.wireless_idle.start()
         if self.airplay.available and self.settings.value("airplay_enabled", "false") == "true":
             self.airplay.start()
 
@@ -196,6 +200,7 @@ class MainWindow(QMainWindow):
         lay.addSpacing(6)
         lay.addWidget(hint)
         lay.addSpacing(8)
+        lay.addWidget(self._build_miracast_box())
         lay.addWidget(self._build_airplay_box())
         lay.addWidget(QLabel(f"v{__version__}", objectName="hint"), 0, Qt.AlignmentFlag.AlignRight)
         self._update_connect_button()
@@ -230,6 +235,74 @@ class MainWindow(QMainWindow):
         row2.addWidget(self.log_btn)
         v.addLayout(row2)
         return box
+
+    def _build_miracast_box(self) -> QWidget:
+        box = QWidget(objectName="airplayBox")
+        box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        v = QVBoxLayout(box)
+        v.setContentsMargins(14, 12, 14, 12)
+        v.setSpacing(6)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Android без приложения", objectName="airplayTitle"), 1)
+        log_btn = QPushButton("Журнал")
+        log_btn.setToolTip("Скопировать журнал Miracast для отправки разработчику")
+        log_btn.clicked.connect(self._copy_miracast_log)
+        row.addWidget(log_btn)
+        self.miracast_btn = QPushButton("Включить")
+        self.miracast_btn.setMinimumWidth(120)
+        self.miracast_btn.clicked.connect(self._toggle_miracast)
+        row.addWidget(self.miracast_btn)
+        v.addLayout(row)
+        self.miracast_label = QLabel("", objectName="hint")
+        self.miracast_label.setWordWrap(True)
+        self.miracast_label.setMinimumHeight(self.miracast_label.fontMetrics().lineSpacing() * 3 + 4)
+        v.addWidget(self.miracast_label)
+        self.miracast_box = box
+        return box
+
+    def _copy_miracast_log(self):
+        QApplication.clipboard().setText(self.miracast.diagnostics())
+        QMessageBox.information(self, "CCnC", "Журнал Miracast скопирован. Вставьте его в сообщение (Ctrl+V).")
+
+    def _toggle_miracast(self):
+        if self.miracast.running:
+            self.miracast.stop()
+        else:
+            self.miracast.start()
+
+    def _on_miracast_state(self, state: str, detail: str):
+        if state == airplay.STARTING:
+            self._attach_stream(self.miracast)
+        elif state == airplay.CONNECTED:
+            if self.client is not None or self.wireless is not None:
+                self.miracast.restart()  # окно занято другим устройством
+                return
+            self._set_wireless_name(self.miracast, detail)
+        on = state in (airplay.STARTING, airplay.READY, airplay.CONNECTED)
+        self._style_toggle(self.miracast_btn, on, self.miracast.available)
+        if not self.miracast.available:
+            text = "Недоступно: нужны Windows 10 (1903) или новее и модуль Miracast."
+        elif state == airplay.STARTING:
+            text = "Запускаем приём Miracast…"
+        elif state == airplay.READY:
+            text = (f"Ждём телефон: Screencast / Smart View / «Беспроводной дисплей» → «{self.miracast.name}». "
+                    "Wi-Fi на телефоне и ПК должен быть включён.")
+        elif state == airplay.CONNECTED:
+            text = f"Подключён: {detail}. Ждём картинку…"
+        elif state == airplay.ERROR:
+            text = detail or "Ошибка Miracast."
+        else:
+            text = ("Встроенная в телефон трансляция экрана (Miracast). Есть не у всех: "
+                    "Google Pixel, например, её не поддерживает.")
+        self.miracast_label.setText(text)
+
+    @staticmethod
+    def _style_toggle(btn: QPushButton, on: bool, available: bool):
+        btn.setText("Выключить" if on else "Включить")
+        btn.setObjectName("airplayOn" if on else "")
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+        btn.setEnabled(available)
 
     def _fill_networks(self):
         saved = self.settings.value("airplay_ip", "")
@@ -274,21 +347,12 @@ class MainWindow(QMainWindow):
 
     def _on_airplay_state(self, state: str, detail: str):
         name = self.airplay.name
-        stream = self.airplay.stream
-        if state == airplay.STARTING and stream is not None:
-            stream.frame_ready.connect(self._on_airplay_frame)
-            stream.stats.connect(self._on_airplay_stats)
-            stream.audio.volume = self.volume.value() / 100
+        if state == airplay.STARTING:
+            self._attach_stream(self.airplay)
         if state == airplay.CONNECTED:
-            self._airplay_client = detail or "iPhone"
-            if self.airplay_view:
-                self.setWindowTitle(f"{self._airplay_client} — CCnC")
+            self._set_wireless_name(self.airplay, detail or "iPhone")
         on = state in (airplay.STARTING, airplay.READY, airplay.CONNECTED)
-        self.airplay_btn.setText("Выключить" if on else "Включить")
-        self.airplay_btn.setObjectName("airplayOn" if on else "")
-        self.airplay_btn.style().unpolish(self.airplay_btn)
-        self.airplay_btn.style().polish(self.airplay_btn)
-        self.airplay_btn.setEnabled(self.airplay.available)
+        self._style_toggle(self.airplay_btn, on, self.airplay.available)
         if not self.airplay.available:
             text = ("Модуль AirPlay не найден. Скачайте сборку CCnC целиком "
                     "(рядом с CCnC.exe должна лежать папка uxplay).")
@@ -389,17 +453,51 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.toolbar)
         return page
 
-    # ---------- iPhone (AirPlay) в окне просмотра ----------
+    # ---------- AirPlay и Miracast в окне просмотра ----------
+    def _attach_stream(self, receiver):
+        """Подключает новый поток приёмника (создаётся при каждом включении) к окну."""
+        stream = receiver.stream
+        if stream is None:
+            return
+        # Слоты — методы окна, а не лямбды: кадры приходят из чужих потоков, и только так
+        # Qt переносит их обработку в главный поток.
+        if receiver is self.airplay:
+            stream.frame_ready.connect(self._on_airplay_frame)
+            stream.stats.connect(self._on_airplay_stats)
+        else:
+            stream.frame_ready.connect(self._on_miracast_frame)
+            stream.stats.connect(self._on_miracast_stats)
+        stream.audio.volume = self.volume.value() / 100
+
+    def _set_wireless_name(self, receiver, name: str):
+        self._wireless_names[receiver] = name
+        if self.wireless is receiver:
+            self.setWindowTitle(f"{name} — CCnC")
+
     def _on_airplay_frame(self, img: QImage):
-        if self.client is not None:
-            return  # окно занято Android-телефоном
-        if not self.airplay_view:
-            self.airplay_view = True
+        self._on_wireless_frame(self.airplay, img)
+
+    def _on_miracast_frame(self, img: QImage):
+        self._on_wireless_frame(self.miracast, img)
+
+    def _on_airplay_stats(self, text: str):
+        if self.wireless is self.airplay:
+            self._on_stats(text)
+
+    def _on_miracast_stats(self, text: str):
+        if self.wireless is self.miracast:
+            self._on_stats(text)
+
+    def _on_wireless_frame(self, receiver, img: QImage):
+        stream = receiver.stream
+        if self.client is not None or stream is None or self.wireless not in (None, receiver):
+            return  # окно занято другим устройством или приём уже выключен
+        if self.wireless is None:
+            self.wireless = receiver
             self._resized_for_video = False
-            self.setWindowTitle(f"{self._airplay_client} — CCnC")
+            self.setWindowTitle(f"{self._wireless_names.get(receiver, 'Телефон')} — CCnC")
             self.info_label.setText("")
-            stream = self.airplay.stream
-            err = stream.audio.error if stream else None
+            err = stream.audio.error
             self.mute_btn.setEnabled(err is None)
             self.volume.setEnabled(err is None)
             if err:
@@ -410,21 +508,17 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentIndex(1)
         self._on_frame(img)
 
-    def _on_airplay_stats(self, text: str):
-        if self.airplay_view:
-            self._on_stats(text)
-
-    def _check_airplay_idle(self):
-        """iPhone закончил повтор экрана — возвращаемся на главный экран."""
-        if not self.airplay_view:
+    def _check_wireless_idle(self):
+        """Телефон закончил трансляцию — возвращаемся на главный экран."""
+        if self.wireless is None:
             return
-        stream = self.airplay.stream
+        stream = self.wireless.stream
         idle = stream is None or time.monotonic() - stream.last_frame_time > 1.5
-        if idle and self.airplay.state != airplay.CONNECTED:
-            self._leave_airplay_view()
+        if idle and self.wireless.state != airplay.CONNECTED:
+            self._leave_wireless_view()
 
-    def _leave_airplay_view(self):
-        self.airplay_view = False
+    def _leave_wireless_view(self):
+        self.wireless = None
         self._exit_fullscreen()
         self.stack.setCurrentIndex(0)
         self.setWindowTitle(APP_TITLE)
@@ -432,22 +526,23 @@ class MainWindow(QMainWindow):
         self._scan()
 
     def _disconnect_clicked(self):
-        if self.airplay_view:
-            self._leave_airplay_view()
-            self.airplay.restart()  # разрывает соединение с iPhone
+        receiver = self.wireless
+        if receiver is not None:
+            self._leave_wireless_view()
+            receiver.restart()  # разрывает соединение с устройством
         else:
             self.disconnect_phone()
 
     def _audio(self):
         if self.client is not None:
             return self.client.audio
-        if self.airplay_view and self.airplay.stream is not None:
-            return self.airplay.stream.audio
+        if self.wireless is not None and self.wireless.stream is not None:
+            return self.wireless.stream.audio
         return None
 
     # ---------- подключение ----------
     def _connect(self, host: str, port: int):
-        self.airplay_view = False
+        self.wireless = None
         self.disconnect_phone(show_page=False)
         self.settings.setValue("last_ip", host)
         self.ip_edit.setText(host)
@@ -545,8 +640,9 @@ class MainWindow(QMainWindow):
         self.settings.setValue("volume", value)
         if self.client:
             self.client.audio.volume = value / 100
-        if self.airplay.stream is not None:
-            self.airplay.stream.audio.volume = value / 100
+        for receiver in (self.airplay, self.miracast):
+            if receiver.stream is not None:
+                receiver.stream.audio.volume = value / 100
         self._sync_mute_button()
 
     def toggle_fullscreen(self):
@@ -572,6 +668,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self.disconnect_phone(show_page=False)
         self.airplay.stop()
+        self.miracast.stop(wait=5)  # дождаться, пока Windows выключит приёмник
         super().closeEvent(event)
 
 

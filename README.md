@@ -8,6 +8,7 @@
 |---|---|---|
 | Приложение для телефона | `android/` | Kotlin, MediaProjection, MediaCodec (H.264), AudioPlaybackCapture |
 | Программа для ПК | `pc/` | Python, PySide6 (Qt), PyAV (FFmpeg), sounddevice |
+| Приём Miracast (Android без приложения) | `pc/ccnc/miracast.py`, `pc/ccnc/d3d.py` | встроенный в Windows приёмник (WinRT `MiracastReceiver` + `MediaPlayer`) |
 | Приём AirPlay (iPhone/iPad) | `pc/airplay/`, `pc/ccnc/airplay*.py` | [UxPlay](https://github.com/FDH2/UxPlay) + GStreamer отдельным процессом, видео и звук по RTP в окно CCnC |
 
 ## Как пользоваться
@@ -20,6 +21,21 @@
 
 **По кабелю:** подключите телефон USB-кабелем и включите на телефоне
 *Настройки → Точка доступа и модем → USB-модем*. Дальше всё так же, как по Wi-Fi.
+
+### Android без приложения (Miracast)
+
+Работает, если в телефоне есть встроенная беспроводная трансляция по Miracast: Screencast (OnePlus/OPPO),
+Smart View (Samsung), «Беспроводной дисплей» и т. п. У Google Pixel её нет, только Google Cast,
+его принимать нельзя, для таких телефонов есть приложение CCnC.
+
+1. В CCnC на ПК нажмите **«Включить»** в блоке «Android без приложения».
+2. На телефоне откройте трансляцию экрана и выберите **CCnC (имя ПК)**.
+3. Картинка со звуком появится в окне CCnC.
+
+Нужны Windows 10 (1903) или новее и Wi-Fi адаптер с Miracast (`netsh wlan show wirelesscapabilities` →
+*Miracast Sink: Supported*). Роутер не нужен: телефон связывается с ПК напрямую (Wi-Fi Direct).
+PIN-кода нет: пока приём включён, подключиться может любой телефон рядом. Поэтому сам он при запуске CCnC
+не включается.
 
 ### iPhone / iPad (AirPlay)
 
