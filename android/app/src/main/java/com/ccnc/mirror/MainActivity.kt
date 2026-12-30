@@ -58,7 +58,8 @@ class MainActivity : Activity() {
         audio.isChecked = prefs.getBoolean("audio", true)
         quality.check(if (prefs.getInt("maxSide", 1920) >= 1920) R.id.q1080 else R.id.q720)
         showResolutions()
-        if (resources.configuration.fontScale > 1.15f) { // крупный шрифт: подпись над переключателем
+        // Large font or a narrow screen: the label goes above the switch instead of being squeezed
+        if (resources.configuration.run { fontScale > 1.15f || screenWidthDp < 360 }) {
             val row = findViewById<LinearLayout>(R.id.quality_row)
             row.orientation = LinearLayout.VERTICAL
             row.gravity = Gravity.START
