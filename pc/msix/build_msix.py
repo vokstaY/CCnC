@@ -2,7 +2,7 @@
 
 python pc/msix/build_msix.py <папка CCnC> <рабочая папка> <CCnC.msix>
 
-Имя и издатель берутся из identity.json (Partner Center → Product identity). Пока они пустые
+DisplayName в точности повторяет имя, зарезервированное в Store. Остальные имя и издатель берутся из identity.json (Partner Center → Product identity). Пока они пустые
 или версия 0.x, получается пакет для проверки с выдуманным издателем: в Store его не загрузить.
 Подписывать пакет не нужно, Store подпишет сам.
 """
@@ -28,7 +28,7 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
          IgnorableNamespaces="uap desktop2 rescap">
   <Identity Name="{Name}" Publisher="{Publisher}" Version="{version}" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>CCnC</DisplayName>
+    <DisplayName>{DisplayName}</DisplayName>
     <PublisherDisplayName>{PublisherDisplayName}</PublisherDisplayName>
     <Logo>Assets\\StoreLogo.png</Logo>
   </Properties>
@@ -73,7 +73,7 @@ def manifest() -> str:
     # Store не принимает версии 0.x, а без имени и издателя в него ничего не загрузить
     if not all(identity.values()) or major == 0:
         print("::warning::Проверочный MSIX, не для Store: заполните identity.json и поднимите версию до 1.0.0")
-        identity, major = TEST_IDENTITY, major or 1
+        identity, major = {**identity, **TEST_IDENTITY}, major or 1
     fields = {k: escape(v, {'"': "&quot;"}) for k, v in identity.items()}
     return MANIFEST.format(version=f"{major}.{minor}.{patch}.0", **fields)
 

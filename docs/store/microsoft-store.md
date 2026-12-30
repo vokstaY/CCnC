@@ -4,7 +4,7 @@
 
 Как собрать пакет для Store:
 
-1. В [Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview) зарезервируйте имя CCnC.
+1. В [Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview) зарезервируйте имя `CCnC - CastCast&Cast`. Приложение нужно отправить в течение трёх месяцев, иначе имя пропадёт.
 2. На странице Product identity возьмите три значения и впишите в `pc/msix/identity.json`:
    Package/Identity/Name, Package/Identity/Publisher и Package/Properties/PublisherDisplayName.
 3. Поднимите версию до 1.0.0 или выше: [версии 0.x Store не принимает](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements).
@@ -14,7 +14,7 @@
 При отправке Partner Center спросит, зачем нужно разрешение `runFullTrust`. Ответ:
 > CCnC is a packaged Win32 desktop app (Qt/Python). It decodes video, plays audio and runs its bundled receiver process, which requires full trust.
 
-**Название:** CCnC
+**Название:** CCnC - CastCast&Cast
 **Категория:** Служебные программы
 
 **Описание:**
