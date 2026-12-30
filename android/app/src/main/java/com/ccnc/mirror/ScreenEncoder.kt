@@ -85,8 +85,11 @@ class ScreenEncoder(
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         f.setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
         f.setInteger(MediaFormat.KEY_FRAME_RATE, 60)
+        // Экран на 120 Гц даёт вдвое больше кадров, чем нужно: лишние забивают Wi-Fi и декодер ПК.
+        f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 60f)
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
-        // Если экран статичен, всё равно слать кадры, чтобы картинка на ПК не "замерзала".
+        // Экран остановился: ещё несколько раз закодировать последний кадр, чтобы он точно дошёл
+        // и стал чётким. Повторов немного, дальше кадров нет, пока экран неподвижен.
         f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
         f.setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
         f.setInteger(MediaFormat.KEY_LATENCY, 0)

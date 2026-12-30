@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from ccnc import airplay  # noqa: E402
 from ccnc.app import ANDROID, IPHONE, MainWindow  # noqa: E402
+from ccnc.protocol import STREAM_PORT  # noqa: E402
 from ccnc.ui import load_fonts  # noqa: E402
 
 QSettings.setDefaultFormat(QSettings.Format.IniFormat)
@@ -60,6 +61,20 @@ def test_ui():
         fake.kill()
     assert wait_for(lambda: w.stack.currentWidget() is w.home), "не вернулись на главный экран"
     assert w.android.currentWidget() is w.search_page and w.notice.isVisible()
+
+    # телефон заблокировали: объясняем причину и не убираем подсказку сами
+    env = {**os.environ, "CCNC_FAKE_LOCK": "1"}
+    fake = subprocess.Popen([sys.executable, str(ROOT / "tools" / "fake_phone.py"), "60"], env=env)
+    try:
+        assert wait_for(lambda: w.android.currentWidget() is w.found_page), "телефон не найден"
+        w._connect("127.0.0.1", STREAM_PORT)
+        assert wait_for(lambda: w.video.frame_size() is not None), "нет картинки"
+        assert wait_for(lambda: w.stack.currentWidget() is w.home), "не вернулись на главный экран"
+        assert "заблокирован" in w.notice.text() and w.notice.isVisible(), w.notice.text()
+        if os.environ.get("CCNC_SHOT"):
+            w.grab().save(os.environ["CCNC_SHOT"])
+    finally:
+        fake.kill()
 
     # сырой журнал uxplay на экран не попадает
     w.airplay.exe = Path("uxplay")

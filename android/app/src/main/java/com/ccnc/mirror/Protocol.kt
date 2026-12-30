@@ -25,6 +25,9 @@ object Protocol {
     const val TYPE_VIDEO_KEYFRAME = 3 // ключевой кадр H.264
     const val TYPE_AUDIO_PCM = 4      // PCM s16le, 48 кГц, стерео
     const val TYPE_VIDEO_SIZE = 5     // i32 width, i32 height
+    const val TYPE_END = 6            // u8 причина: телефон сам закончил трансляцию
+
+    const val END_LOCKED = 1          // телефон заблокировали, и Android остановил показ
 
     const val AUDIO_SAMPLE_RATE = 48000
     const val AUDIO_CHANNELS = 2

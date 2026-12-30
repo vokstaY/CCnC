@@ -16,7 +16,7 @@ from ccnc.discovery import discover  # noqa: E402
 from ccnc.stream import StreamClient, pc_key  # noqa: E402
 
 
-def run_client(seconds: float, **fake_env) -> dict:
+def run_client(seconds: float, on_frame=None, **fake_env) -> dict:
     """Подключается к имитации телефона с заданным поведением и собирает сигналы."""
     env = {**os.environ, **fake_env}
     fake = subprocess.Popen([sys.executable, str(ROOT / "tools" / "fake_phone.py")], env=env)
@@ -28,6 +28,8 @@ def run_client(seconds: float, **fake_env) -> dict:
         client.awaiting_approval.connect(lambda: got.update(waiting=got["waiting"] + 1))
         client.connected.connect(lambda name, audio: got.update(name=name))
         client.failed.connect(lambda msg: got.update(error=msg))
+        if on_frame:
+            client.frame_ready.connect(on_frame)
         client.start()
         QTimer.singleShot(int(seconds * 1000), app.quit)
         app.exec()
@@ -44,6 +46,15 @@ def test_approval():
     assert got == {"waiting": 1, "name": "Тестовый телефон", "error": None}, got
     got = run_client(4, CCNC_FAKE_DELAY="2", CCNC_FAKE_REJECT="1")
     assert got["waiting"] == 1 and got["name"] is None and "Разрешить" in got["error"], got
+
+
+def test_last_frame_after_burst():
+    """Кадры пришли разом, и экран замер: на ПК должен остаться последний кадр, а не первый."""
+    last = {}
+    run_client(4, on_frame=lambda img: last.update(img=img), CCNC_FAKE_BURST="1")
+    img = last["img"]
+    top = next(y for y in range(img.height()) if img.pixelColor(270, y).blue() > 150)
+    assert abs(top - 89 * 8) <= 2, f"картинка зависла: полоса на {top}, а не на {89 * 8}"
 
 
 def test_pc_key_is_stable():
@@ -80,5 +91,6 @@ def test_end_to_end():
 if __name__ == "__main__":
     test_end_to_end()
     test_approval()
+    test_last_frame_after_burst()
     test_pc_key_is_stable()
     print("OK")

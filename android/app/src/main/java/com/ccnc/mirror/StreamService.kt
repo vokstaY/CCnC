@@ -1,6 +1,7 @@
 package com.ccnc.mirror
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,6 +21,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
@@ -34,6 +36,8 @@ class StreamService : Service() {
         /** Компьютер peer просит показать экран; ответ передаётся в [onAnswer]. */
         data class Confirm(val peer: String) : State()
         data class Streaming(val peer: String) : State()
+        /** Телефон заблокировали, и Android остановил показ. */
+        object Locked : State()
         data class Error(val message: String) : State()
     }
 
@@ -55,6 +59,7 @@ class StreamService : Service() {
     private var discovery: DiscoveryResponder? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var screenLock: PowerManager.WakeLock? = null
 
     private var audioEnabled = true
     private var maxSide = 1920
@@ -129,6 +134,7 @@ class StreamService : Service() {
             return START_NOT_STICKY
         }
         projection = p
+        getSystemService(NotificationManager::class.java).cancel(LOCKED_NOTIFICATION_ID)
         control.post { startCapture(p) }
         return START_NOT_STICKY
     }
@@ -137,7 +143,7 @@ class StreamService : Service() {
         try {
             p.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    control.post { stopSelf() }
+                    onProjectionStopped()
                 }
             }, control)
 
@@ -155,6 +161,12 @@ class StreamService : Service() {
             wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ccnc")
                 .apply { setReferenceCounted(false); acquire() }
 
+            // FLAG_KEEP_SCREEN_ON действует только в окне CCnC, а показывают обычно другие приложения.
+            @Suppress("DEPRECATION")
+            screenLock = getSystemService(PowerManager::class.java).newWakeLock(
+                PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "ccnc:screen"
+            ).apply { setReferenceCounted(false) }
+
             discovery = DiscoveryResponder(deviceName) { session != null || pending != null }.also { it.start() }
             Thread({ acceptLoop() }, "ccnc-server").start()
             setState(State.Waiting(NetUtil.localIpv4Addresses()))
@@ -163,6 +175,22 @@ class StreamService : Service() {
             setState(State.Error("Попробуйте ещё раз. Если не поможет, перезапустите CCnC."))
             stopSelf()
         }
+    }
+
+    /**
+     * Показ остановила система (в потоке [control]). С Android 15 QPR1 она делает это при каждой
+     * блокировке экрана, и продолжить можно только с новым разрешением пользователя.
+     */
+    private fun onProjectionStopped() {
+        if (projection == null) return  // остановили сами в onDestroy
+        val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+            !getSystemService(PowerManager::class.java).isInteractive
+        if (locked) {
+            session?.sendEnd(Protocol.END_LOCKED)
+            setState(State.Locked)
+            getSystemService(NotificationManager::class.java).notify(LOCKED_NOTIFICATION_ID, buildLockedNotice())
+        }
+        stopSelf()
     }
 
     private fun acceptLoop() {
@@ -262,6 +290,7 @@ class StreamService : Service() {
             val a = AudioCapture(projection) { pts, data, len -> s.send(Protocol.TYPE_AUDIO_PCM, pts, data, len) }
             if (a.start()) audio = a
         }
+        screenLock?.acquire()  // отпускаем в onSessionClosed
         setState(State.Streaming(s.peerName))
     }
 
@@ -272,6 +301,7 @@ class StreamService : Service() {
             return
         }
         if (session !== s) return
+        screenLock?.release()
         audio?.stop()
         audio = null
         encoder?.stop()
@@ -300,14 +330,15 @@ class StreamService : Service() {
                 getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
             } catch (_: Exception) {
             }
+            val p = projection
+            projection = null  // дальше состояние «Ждём компьютер» уже не нужно
             pending?.let { clearPending(); it.close() }
             session?.let { onSessionClosed(it); it.close() }
             try { serverSocket?.close() } catch (_: Exception) {}
             discovery?.shutdown()
             virtualDisplay?.release()
             virtualDisplay = null
-            projection?.stop()
-            projection = null
+            p?.stop()
             multicastLock?.release()
             wifiLock?.release()
             synchronized(done) { done.notifyAll() }
@@ -316,7 +347,7 @@ class StreamService : Service() {
             try { done.wait(2000) } catch (_: InterruptedException) {}
         }
         controlThread.quitSafely()
-        if (state !is State.Error) setState(State.Idle)
+        if (state !is State.Error && state !is State.Locked) setState(State.Idle)
         super.onDestroy()
     }
 
@@ -328,7 +359,7 @@ class StreamService : Service() {
             is State.Confirm -> "Компьютер «${s.peer}» хочет видеть ваш экран"
             is State.Streaming -> "Ваш экран видно на компьютере «${s.peer}»"
             is State.Error -> s.message
-            State.Idle -> null
+            State.Idle, State.Locked -> null
         }
         if (text != null && projection != null) {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
@@ -370,6 +401,19 @@ class StreamService : Service() {
             .build()
     }
 
+    private fun buildLockedNotice(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.locked_title))
+            .setContentText(getString(R.string.locked_notice))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+    }
+
     private fun buildNotification(text: String): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -392,6 +436,7 @@ class StreamService : Service() {
         private const val CHANNEL_ID = "stream"
         private const val NOTIFICATION_ID = 1
 
+        private const val LOCKED_NOTIFICATION_ID = 3
         private const val CONFIRM_CHANNEL_ID = "confirm"
         private const val CONFIRM_NOTIFICATION_ID = 2
         private const val CONFIRM_TIMEOUT_MS = 60_000L

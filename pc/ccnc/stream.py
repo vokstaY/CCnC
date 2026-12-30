@@ -1,4 +1,5 @@
 """Подключение к телефону, декодирование H.264 и воспроизведение звука."""
+import collections
 import queue
 import secrets
 import socket
@@ -18,6 +19,8 @@ except Exception:  # нет PortAudio — работаем без звука
     sd = None
 
 AV_CODEC_FLAG_LOW_DELAY = 1 << 19
+MAX_BACKLOG = 60       # кадров в очереди, после которых перескакиваем к свежему ключевому
+MAX_FRAME_GAP = 0.1    # если декодер отстал, показываем хотя бы один кадр за это время, с
 APPROVAL_TIMEOUT = 75  # телефон ждёт ответа 60 с, затем сам закрывает соединение
 
 
@@ -138,6 +141,7 @@ class StreamClient(QObject):
         self._video_q: "queue.Queue[tuple[int, bytes] | None]" = queue.Queue()
         self._threads: list[threading.Thread] = []
         self._frames = 0
+        self.end_reason = 0  # почему телефон закончил трансляцию (P.END_*), 0 — не сообщил
 
     # --- управление ---
     def start(self):
@@ -193,6 +197,8 @@ class StreamClient(QObject):
                     self.audio.feed(payload)
                 elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
                     self._video_q.put((ptype, payload))
+                elif ptype == P.TYPE_END and payload:
+                    self.end_reason = payload[0]
                 now = time.monotonic()
                 if now - last_stats >= 1.0:
                     dt = now - last_stats
@@ -226,52 +232,57 @@ class StreamClient(QObject):
         except Exception:
             pass
         config = b""
-        need_key = True
+        started = False
+        waiting = None    # последний декодированный, но ещё не показанный кадр
+        last_shown = 0.0
+        backlog = collections.deque()  # взятое из очереди, но ещё не декодированное
         while not self._stop.is_set():
-            item = self._video_q.get()
+            if not backlog:
+                backlog.append(self._video_q.get())
+            if self._video_q.qsize() > MAX_BACKLOG:
+                self._skip_to_keyframe(backlog)
+            item = backlog.popleft()
             if item is None:
                 break
             ptype, data = item
             if ptype == P.TYPE_VIDEO_CONFIG:
                 config = data
-                need_key = True
+            elif started or ptype == P.TYPE_VIDEO_KEYFRAME:
+                started = True
+                if ptype == P.TYPE_VIDEO_KEYFRAME:
+                    data = config + data
+                # Кадры нельзя выбрасывать в ожидании ключевого: с неподвижного экрана телефон
+                # новых не шлёт, и картинка зависла бы. Поэтому декодируем всё, и после ошибки тоже.
+                try:
+                    for frame in ctx.decode(av.Packet(data)):
+                        waiting = frame
+                except av.error.FFmpegError:
+                    pass
+            # Отстали — пропускаем только показ: он дороже декодирования. Последний кадр покажем всегда.
+            more = backlog or not self._video_q.empty()
+            behind = more and time.monotonic() - last_shown < MAX_FRAME_GAP
+            if waiting is None or behind:
                 continue
-            if ptype == P.TYPE_VIDEO_KEYFRAME:
-                need_key = False
-                data = config + data
-                # Если сильно отстали, выбрасываем накопившееся до этого ключевого кадра.
-            elif need_key:
-                continue
-            if self._video_q.qsize() > 30:
-                self._drain_to_keyframe()
-                need_key = True
-                continue
-            try:
-                frames = ctx.decode(av.Packet(data))
-            except av.error.FFmpegError:
-                need_key = True
-                continue
-            for frame in frames:
-                img = self._to_qimage(frame)
-                if img is not None:
-                    self._frames += 1
-                    self.frame_ready.emit(img)
+            img = self._to_qimage(waiting)
+            waiting = None
+            last_shown = time.monotonic()
+            if img is not None:
+                self._frames += 1
+                self.frame_ready.emit(img)
 
-    def _drain_to_keyframe(self):
-        """Выбросить очередь до следующего ключевого кадра (декодер не успевает)."""
-        kept = []
-        try:
-            while True:
-                item = self._video_q.get_nowait()
-                if item is None:
-                    kept.append(None)
-                    break
-                if item[0] in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_KEYFRAME) or kept:
-                    kept.append(item)
-        except queue.Empty:
-            pass
-        for item in kept:
-            self._video_q.put(item)
+    def _skip_to_keyframe(self, backlog: collections.deque):
+        """Не успеваем даже декодировать: перейти к последнему ключевому кадру, если он уже пришёл."""
+        while True:
+            try:
+                backlog.append(self._video_q.get_nowait())
+            except queue.Empty:
+                break
+        items = list(backlog)
+        keys = [i for i, it in enumerate(items) if it and it[0] == P.TYPE_VIDEO_KEYFRAME]
+        if keys:
+            configs = [it for it in items[:keys[-1]] if it and it[0] == P.TYPE_VIDEO_CONFIG]
+            backlog.clear()
+            backlog.extend(configs[-1:] + items[keys[-1]:])
 
     @staticmethod
     def _to_qimage(frame) -> QImage | None:
