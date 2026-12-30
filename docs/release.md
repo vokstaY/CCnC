@@ -2,14 +2,21 @@
 
 ## Один раз: ключ подписи Android
 
-Android ставит обновление, только если оно подписано тем же ключом. До версии 0.3.2 каждый выпуск подписывался новым случайным ключом, поэтому старое приложение нужно один раз удалить.
+Android ставит обновление, только если оно подписано тем же ключом. До версии 1.0.0 каждый выпуск подписывался новым случайным ключом, поэтому старое приложение нужно один раз удалить.
 
-1. На своём ПК в папке проекта выполните
-   `powershell -ExecutionPolicy Bypass -File tools\make-signing-key.ps1`.
-   В «Документах» появится папка `CCnC-key`.
-2. В GitHub откройте [Settings → Secrets and variables → Actions](https://github.com/vokstaY/CCnC/settings/secrets/actions)
-   и создайте два секрета. Имена такие же, как у файлов: `CCNC_KEYSTORE_BASE64` и `CCNC_KEYSTORE_PASSWORD`.
-3. Скопируйте папку `CCnC-key` ещё в одно надёжное место. **Никому её не отправляйте и не кладите в репозиторий.**
+Делается на своём ПК с Windows. Ставить ничего не нужно.
+
+1. Скачайте [make-signing-key.ps1](https://github.com/vokstaY/CCnC/blob/main/tools/make-signing-key.ps1): кнопка «Download raw file» справа над кодом.
+2. Откройте PowerShell (Пуск → `powershell`) и выполните:
+   `powershell -ExecutionPolicy Bypass -File "$HOME\Downloads\make-signing-key.ps1"`.
+   В «Документах» появится папка `CCnC-key` с тремя файлами.
+3. В GitHub откройте [Settings → Secrets and variables → Actions](https://github.com/vokstaY/CCnC/settings/secrets/actions)
+   и дважды нажмите «New repository secret». Имя секрета совпадает с именем файла без `.txt`, значение — всё содержимое файла:
+   `CCNC_KEYSTORE_BASE64` и `CCNC_KEYSTORE_PASSWORD`.
+4. Сделайте резервную копию: скопируйте всю папку `CCnC-key` на флешку, а содержимое `CCNC_KEYSTORE_PASSWORD.txt` сохраните в менеджере паролей.
+
+**Никому не отправляйте эту папку, в том числе в чат, и не кладите её в репозиторий.** С этим ключом любой выпустит поддельное обновление CCnC,
+а если его потерять, приложения с GitHub больше нельзя будет обновить.
 
 При создании приложения в Google Play загрузите этот же ключ в Play App Signing.
 Тогда версии из Play и с GitHub будут обновлять друг друга. Если Google создаст свой ключ, они станут несовместимы.
@@ -18,7 +25,7 @@ Android ставит обновление, только если оно подп
 
 1. Поменяйте `__version__` в `pc/ccnc/__init__.py`. Версия Android берётся оттуда же.
 2. Влейте изменения в `main` и дождитесь зелёной сборки.
-3. На GitHub создайте релиз с тегом `v` + версия, например `v0.4.0`. Сборка сама приложит `CCnC.apk`, `CCnC-windows.zip` и `CCnC.aab`.
+3. На GitHub создайте релиз с тегом `v` + версия, например `v1.0.1`. Сборка сама приложит `CCnC.apk`, `CCnC-windows.zip` и два файла для магазинов: `CCnC.aab` и `CCnC.msix`.
    Если тег не совпадает с версией или нет ключа, сборка остановится.
 4. `CCnC.aab` из этого же релиза загрузите в Google Play. Для установки вручную он не подходит.
 

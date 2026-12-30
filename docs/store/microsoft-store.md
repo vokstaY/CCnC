@@ -1,9 +1,20 @@
 # Microsoft Store: что заполнять
 
 Подаём пакетом **MSIX**: его [подписывает сам Microsoft](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options). Для EXE или MSI пришлось бы покупать сертификат.
-MSIX собирается с именем и издателем из Partner Center (Product identity), поэтому сначала нужны аккаунт и зарезервированное имя.
 
-**Название:** CCnC
+Как собрать пакет для Store:
+
+Имя, издатель и `DisplayName` из Partner Center (Product identity) уже вписаны в `pc/msix/identity.json`.
+Версии [0.x Store не принимает](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/app-package-requirements), поэтому первый выпуск — 1.0.0.
+Имя зарезервировано на три месяца, до конца марта 2027 года: за это время приложение нужно отправить.
+
+1. Создайте релиз по [docs/release.md](../release.md) и загрузите `CCnC.msix` из него в Partner Center.
+   Подписывать его не нужно, но и установить с GitHub без подписи нельзя.
+
+При отправке Partner Center спросит, зачем нужно разрешение `runFullTrust`. Ответ:
+> CCnC is a packaged Win32 desktop app (Qt/Python). It decodes video, plays audio and runs its bundled receiver process, which requires full trust.
+
+**Название:** CCnC - CastCast&Cast
 **Категория:** Служебные программы
 
 **Описание:**
