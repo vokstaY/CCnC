@@ -12,6 +12,9 @@ concurrency:
   group: build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  PYAV_VERSION: "19.1.0"
+
 jobs:
   android:
     name: Android APK
@@ -23,17 +26,42 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build APK
-        working-directory: android
+      - name: Check release tag and signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE: ${{ secrets.CCNC_KEYSTORE_BASE64 }}
         run: |
+          version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' pc/ccnc/__init__.py)"
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Тег $GITHUB_REF_NAME, а в pc/ccnc/__init__.py версия $version"; exit 1; }
+          [ -n "$KEYSTORE" ] || { echo "::error::Нет секрета CCNC_KEYSTORE_BASE64: релиз со случайным ключом нельзя будет обновить (docs/release.md)"; exit 1; }
+      # APK для GitHub, AAB для Google Play. Секреты есть не всегда (например, в PR из форка).
+      - name: Build APK and AAB
+        working-directory: android
+        env:
+          KEYSTORE: ${{ secrets.CCNC_KEYSTORE_BASE64 }}
+          CCNC_KEYSTORE_PASSWORD: ${{ secrets.CCNC_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            export CCNC_KEYSTORE="$RUNNER_TEMP/ccnc.pfx"
+            printf %s "$KEYSTORE" | base64 -d > "$CCNC_KEYSTORE"
+          fi
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
+          ./gradlew --no-daemon assembleRelease bundleRelease lintRelease
+          rm -f "$RUNNER_TEMP/ccnc.pfx"
           cp app/build/outputs/apk/release/app-release.apk ../CCnC.apk
+          cp app/build/outputs/bundle/release/app-release.aab ../CCnC.aab
+      - name: Show package info
+        run: |
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$tools/aapt2" dump badging CCnC.apk | grep -E "^(package|targetSdk|minSdk|sdkVersion)"
+          "$tools/apksigner" verify --print-certs CCnC.apk
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 7  # файлы надолго хранятся в Releases; место под артефакты ограничено
           name: CCnC-android
-          path: CCnC.apk
+          path: |
+            CCnC.apk
+            CCnC.aab
 
   pc-test:
     name: PC app tests
@@ -80,17 +108,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install
-        run: pip install -r pc/requirements.txt pyinstaller zeroconf
-      - name: Build EXE
-        working-directory: pc
-        run: pyinstaller --noconfirm ccnc.spec
-      - name: Smoke test (built EXE)
-        working-directory: pc
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath dist/CCnC.exe -ArgumentList "--selftest" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "EXE self-test failed: $($p.ExitCode)" }
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -98,6 +115,7 @@ jobs:
           install: >-
             git
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-openssl
@@ -110,14 +128,63 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             make
             diffutils
+      # Свой PyAV без x264/x265 (GPL): FFmpeg только с декодером H.264, см. pc/ffmpeg/.
+      - uses: actions/cache@v4
+        id: pyav
+        with:
+          path: pc/ffmpeg-out
+          key: pyav-${{ env.PYAV_VERSION }}-${{ hashFiles('pc/ffmpeg/**') }}
+      - name: Build FFmpeg (H.264 decoder only)
+        if: steps.pyav.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: bash pc/ffmpeg/build_ffmpeg.sh pc/ffmpeg-out
+      - name: Build PyAV
+        if: steps.pyav.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ff = (Resolve-Path pc/ffmpeg-out).Path
+          $env:INCLUDE = "$ff\include"
+          $env:LIB = "$ff\lib"
+          pip install delvewheel
+          pip wheel --no-deps --no-binary av "av==$env:PYAV_VERSION" -w "$env:RUNNER_TEMP\av"
+          if ($LASTEXITCODE -ne 0) { throw "PyAV build failed" }
+          delvewheel repair --add-path "$ff\bin" -w "$ff\wheel" (Get-Item "$env:RUNNER_TEMP\av\*.whl").FullName
+          if ($LASTEXITCODE -ne 0) { throw "delvewheel failed" }
+      - name: Install
+        shell: pwsh
+        run: |
+          pip install (Get-Item pc/ffmpeg-out/wheel/*.whl).FullName
+          pip install -r pc/requirements.txt pyinstaller zeroconf
+      - name: Build EXE
+        working-directory: pc
+        run: pyinstaller --noconfirm ccnc.spec
+      - name: Smoke test (built EXE)
+        working-directory: pc
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/CCnC/CCnC.exe -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "EXE self-test failed: $($p.ExitCode)" }
+          $gpl = Get-ChildItem dist/CCnC -Recurse -File | Where-Object Name -match 'x26[45]'
+          if ($gpl) { throw "GPL libraries in CCnC: $($gpl.Name -join ', ')" }
       - name: Build UxPlay (AirPlay module)
         shell: msys2 {0}
         run: bash pc/airplay/build_uxplay.sh pc/package/CCnC/uxplay
       - name: Assemble package
         shell: pwsh
         run: |
-          Copy-Item pc/dist/CCnC.exe pc/package/CCnC/
+          Copy-Item pc/dist/CCnC/* pc/package/CCnC/ -Recurse
+          python pc/collect_licenses.py pc/package/CCnC/licenses pc/ffmpeg-out
+          if ($LASTEXITCODE -ne 0) { throw "collect_licenses failed" }
+          Get-Content -Encoding utf8 pc/package/CCnC/licenses/THIRD-PARTY.txt, pc/package/CCnC/uxplay/licenses/MSYS2-PACKAGES.txt
           Get-ChildItem pc/package/CCnC
+          "{0:N1} MB" -f ((Get-ChildItem pc/package/CCnC -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+      - name: Signing key script (temporary check)
+        shell: powershell
+        run: |
+          ./tools/make-signing-key.ps1 -OutDir "$env:RUNNER_TEMP\key"
+          $pass = Get-Content "$env:RUNNER_TEMP\key\CCNC_KEYSTORE_PASSWORD.txt"
+          keytool -list -v -storetype PKCS12 -keystore "$env:RUNNER_TEMP\key\ccnc.pfx" -storepass $pass | Select-String "Alias","Valid","Entry type","Signature algorithm"
+          if ($LASTEXITCODE -ne 0) { throw "keytool cannot read the key" }
       - name: Check GStreamer plugins in package
         shell: pwsh
         run: |

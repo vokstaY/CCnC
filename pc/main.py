@@ -1,14 +1,26 @@
 import sys
 
+# Один ключевой кадр H.264 64x64 цвета (45, 106, 254) для проверки декодера.
+SELFTEST_H264 = (
+    "AAAAAWdkAAqsTCIhNCAAAAMAIAAAB5HiRMIwAAAAAWjoQw8siwAAAAFliIICX/7oyfzLJXd3UW8qZfSy9pxzCPR0"
+    "j/rkHZkvIIcFZB4uJw=="
+)
+
 
 def selftest() -> int:
     """Проверка, что в собранном EXE есть декодер H.264, звук и Qt (используется в CI)."""
     try:
+        import base64
+
         import av
         import sounddevice  # noqa: F401  (подтягивает PortAudio)
         from PySide6.QtWidgets import QApplication, QLabel
 
-        av.CodecContext.create("h264", "r")
+        ctx = av.CodecContext.create("h264", "r")
+        frames = ctx.decode(av.Packet(base64.b64decode(SELFTEST_H264))) + ctx.decode(None)
+        red, green, blue = frames[0].to_ndarray(format="rgb24")[5, 5]
+        if not (red < 80 and 80 < green < 130 and blue > 220):
+            raise RuntimeError(f"неверный цвет кадра: {red}, {green}, {blue}")
         app = QApplication(["CCnC"])  # проверяет, что платформенный плагин Qt на месте
         label = QLabel("CCnC")
         label.show()
