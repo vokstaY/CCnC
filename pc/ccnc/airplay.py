@@ -263,7 +263,10 @@ class AirPlayReceiver(QObject):
             stream.stop()
         if unexpected:
             tail = "\n".join(list(self._log)[-6:])
-            self._set(ERROR, f"AirPlay остановился (код {code}).\n{tail}".strip())
+            hint = ""
+            if code in (3221225501, -1073741795):  # 0xC000001D: недопустимая инструкция
+                hint = "\nПроцессор не поддерживает инструкции, под которые собран модуль AirPlay. Обновите CCnC."
+            self._set(ERROR, f"AirPlay остановился (код {code}).{hint}\n{tail}".strip())
 
     def _set(self, state: str, detail: str):
         self.state = state
