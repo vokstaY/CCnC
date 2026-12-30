@@ -73,18 +73,26 @@ def serve(conn, frames_limit=None):
     lock = threading.Lock()
     stop = threading.Event()
 
+    opus = av.CodecContext.create("libopus", "w")
+    opus.sample_rate, opus.layout, opus.format = 48000, "stereo", "s16"
+    opus.open()
+
     def audio():
         t = 0
         while not stop.is_set():
-            n = 480
+            n = opus.frame_size
             x = (np.sin(2 * math.pi * 440 * (np.arange(t, t + n) / 48000)) * 3000).astype(np.int16)
-            st = np.repeat(x, 2).tobytes()
+            frame = av.AudioFrame.from_ndarray(np.repeat(x, 2).reshape(1, -1), format="s16", layout="stereo")
+            frame.sample_rate, frame.pts = 48000, t
             t += n
             try:
-                send(conn, lock, P.TYPE_AUDIO_PCM, 0, st)
+                for pkt in opus.encode(frame):
+                    send(conn, lock, P.TYPE_AUDIO_OPUS, 0, bytes(pkt))
+                if t % 48000 < n:
+                    send(conn, lock, P.TYPE_PHONE_STATS, 0, P.PHONE_STATS.pack(5180, -55, 433, 30, 8000, 2))
             except OSError:
                 break
-            time.sleep(0.01)
+            time.sleep(n / 48000)
 
     threading.Thread(target=audio, daemon=True).start()
     w, h = 540, 960

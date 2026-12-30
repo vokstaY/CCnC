@@ -34,7 +34,7 @@ What to fill in: [Microsoft Store](store/microsoft-store.md), [Google Play](stor
 ## Licenses
 
 - CCnC's code is under GPL-3.0 (`LICENSE`). The source of every release must be publicly available: a tag in a public repository is enough.
-- `CCnC.exe` is built with our own FFmpeg (H.264 decoder only, LGPL) instead of the ready-made PyAV package, which contains x264 and x265.
+- `CCnC.exe` is built with our own FFmpeg (H.264 and Opus decoders only, LGPL) instead of the ready-made PyAV package, which contains x264 and x265.
   This makes the build smaller and the licensing simpler. The build fails if they get in.
 - UxPlay (GPL-3.0) runs as a separate program. Its license, patch and build script are next to it.
 - The list of components and the license texts are put into `licenses/` and `uxplay/licenses/` during the build.

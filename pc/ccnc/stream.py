@@ -124,6 +124,23 @@ class AudioPlayer:
         outdata[:] = chunk
 
 
+class OpusDecoder:
+    """Opus packets to 16-bit PCM."""
+
+    def __init__(self):
+        self._ctx = av.CodecContext.create("opus", "r")
+        self._ctx.sample_rate = P.AUDIO_SAMPLE_RATE
+        self._ctx.layout = "stereo"
+
+    def decode(self, packet: bytes) -> bytes:
+        try:
+            frames = self._ctx.decode(av.Packet(packet))
+        except av.error.FFmpegError:
+            return b""
+        # float planes, one per channel -> interleaved int16
+        return b"".join((np.clip(f.to_ndarray(), -1, 1) * 32767).astype("<i2").T.tobytes() for f in frames)
+
+
 class Pacer:
     """Decides when to show each frame, so that uneven delivery over Wi-Fi does not look like stutter.
 
@@ -190,6 +207,8 @@ class StreamClient(QObject):
         self._threads: list[threading.Thread] = []
         self._frames = 0
         self._pacer = Pacer()
+        self._opus = OpusDecoder()
+        self.phone_stats = None  # latest numbers from the phone, see P.PHONE_STATS
         self.end_reason = 0  # why the phone ended the cast (P.END_*), 0 if it did not say
 
     # --- control ---
@@ -250,6 +269,10 @@ class StreamClient(QObject):
                 received += len(payload)
                 if ptype == P.TYPE_AUDIO_PCM:
                     self.audio.feed(payload)
+                elif ptype == P.TYPE_AUDIO_OPUS:
+                    self.audio.feed(self._opus.decode(payload))
+                elif ptype == P.TYPE_PHONE_STATS and len(payload) >= P.PHONE_STATS.size:
+                    self.phone_stats = P.PHONE_STATS.unpack_from(payload)
                 elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
                     pts /= 1e6
                     if ptype != P.TYPE_VIDEO_CONFIG:
@@ -263,7 +286,8 @@ class StreamClient(QObject):
                     fps = self._frames / dt
                     self._frames = 0
                     self.stats.emit(tr("stats", fps=fps, mbps=received * 8 / dt / 1e6)
-                                    + tr("stats_delay", ms=self._pacer.delay * 1000))
+                                    + tr("stats_delay", ms=self._pacer.delay * 1000)
+                                    + self._phone_text())
                     received = 0
                     last_stats = now
         except Exception as e:
@@ -277,6 +301,15 @@ class StreamClient(QObject):
             self._video_q.put(None)
             if not self._stop.is_set():
                 self.disconnected.emit()
+
+    def _phone_text(self) -> str:
+        if self.phone_stats is None:
+            return ""
+        mhz, dbm, link, fps, kbps, busy = self.phone_stats
+        text = "\n" + tr("stats_phone", fps=fps, mbps=kbps / 1000, busy=busy)
+        if mhz:
+            text += f" · Wi-Fi {mhz / 1000:.1f} GHz, {dbm} dBm, {link} Mbps"
+        return text
 
     # --- decoding ---
     def _decode_loop(self):

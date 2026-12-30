@@ -169,6 +169,9 @@ TEXTS = {
         "Звук недоступен: {reason}", "Sound isn't available: {reason}", "El sonido no está disponible: {reason}"),
     "stats": ("{fps:.0f} к/с · {mbps:.1f} Мбит/с", "{fps:.0f} fps · {mbps:.1f} Mbps", "{fps:.0f} fps · {mbps:.1f} Mbps"),
     "stats_delay": (" · сглаживание {ms:.0f} мс", " · smoothing {ms:.0f} ms", " · suavizado {ms:.0f} ms"),
+    "stats_phone": ("Телефон: {fps} к/с, до {mbps:.1f} Мбит/с, ждёт сеть {busy}%",
+                    "Phone: {fps} fps, up to {mbps:.1f} Mbps, waiting for network {busy}%",
+                    "Teléfono: {fps} fps, hasta {mbps:.1f} Mbps, espera a la red {busy}%"),
 }
 
 

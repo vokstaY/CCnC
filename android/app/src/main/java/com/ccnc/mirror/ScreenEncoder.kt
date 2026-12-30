@@ -27,6 +27,13 @@ class ScreenEncoder(
     private var surface: Surface? = null
     private var thread: Thread? = null
 
+    /** Encoded frames since the start. */
+    @Volatile
+    var frames = 0
+        private set
+    val bitRate: Int get() = rate.bitRate
+    val busyPercent: Int get() = rate.busyPercent
+
     @Volatile
     private var running = false
 
@@ -124,8 +131,9 @@ class ScreenEncoder(
                     }
                     val start = SystemClock.elapsedRealtime()
                     sink(type, info.presentationTimeUs, bytes, info.size)
+                    frames++
                     val now = SystemClock.elapsedRealtime()
-                    if (rate.onSent(now, now - start)) {
+                    if (rate.onSent(now, now - start, info.size)) {
                         Log.i(TAG, "bitrate ${rate.bitRate}")
                         c.setParameters(Bundle().apply {
                             putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, rate.bitRate)

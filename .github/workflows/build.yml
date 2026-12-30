@@ -210,7 +210,7 @@ jobs:
         with:
           path: pc/ffmpeg-out
           key: pyav-${{ env.PYAV_VERSION }}-${{ hashFiles('pc/ffmpeg/**') }}
-      - name: Build FFmpeg (H.264 decoder only)
+      - name: Build FFmpeg (H.264 and Opus decoders only)
         if: steps.pyav.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: bash pc/ffmpeg/build_ffmpeg.sh pc/ffmpeg-out

@@ -77,7 +77,7 @@ How to publish a new version and sign the APK: [docs/release.md](docs/release.md
 
 The phone is the server. Discovery: the PC sends UDP `CCNC?` to port 27184, and the phone answers `CCNC!|name|port|busy`.
 Stream: TCP 27183 with TLS 1.3, the phone's certificate is self-signed; after a handshake the phone sends packets of `u8 type | i64 pts | u32 length | data`
-(H.264 Annex-B and 48 kHz stereo PCM). Details are in `android/.../Protocol.kt` and `pc/ccnc/protocol.py`.
+(H.264 Annex-B and 48 kHz stereo Opus). Details are in `android/.../Protocol.kt` and `pc/ccnc/protocol.py`.
 
 ## License and privacy
 

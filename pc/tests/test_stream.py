@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "pc"))
 
+import numpy as np  # noqa: E402
 from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
 
 from ccnc import protocol as P  # noqa: E402
@@ -125,7 +126,10 @@ def test_end_to_end():
 
         app = QCoreApplication.instance() or QCoreApplication([])
         client = StreamClient("127.0.0.1")
-        got = {"frames": 0, "name": None, "error": None}
+        got = {"frames": 0, "name": None, "error": None, "stats": ""}
+        sound = bytearray()
+        client.audio.feed = sound.extend
+        client.stats.connect(lambda text: got.update(stats=text))
         client.connected.connect(lambda name, audio: got.update(name=name))
         client.frame_ready.connect(lambda img: got.update(frames=got["frames"] + 1, size=(img.width(), img.height())))
         client.failed.connect(lambda msg: got.update(error=msg))
@@ -138,6 +142,10 @@ def test_end_to_end():
         assert got["name"] == "Test phone"
         assert got["frames"] > 30, got
         assert got["size"] == (540, 960)
+        assert "5.2 GHz, -55 dBm" in got["stats"], got["stats"]
+        pcm = np.frombuffer(bytes(sound), "<i2").reshape(-1, 2)[4800:52800]
+        assert len(pcm) == 48000 and (pcm[:, 0] == pcm[:, 1]).mean() > 0.9, pcm.shape
+        assert np.abs(np.fft.rfft(pcm[:, 0])).argmax() == 440 and 2000 < np.abs(pcm).max() < 4500
     finally:
         fake.kill()
         fake.wait()

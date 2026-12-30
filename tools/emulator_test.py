@@ -80,12 +80,20 @@ def wait(what: str, condition, timeout: float = 60, each=None):
 
 
 def connect() -> tuple[StreamClient, dict]:
-    got = {"asked": False, "name": None, "frames": 0, "error": None, "size": None}
+    got = {"asked": False, "name": None, "frames": 0, "error": None, "size": None, "sound": 0}
     c = StreamClient("127.0.0.1", pc_name="CI computer")
     c.awaiting_approval.connect(lambda: got.update(asked=True))
     c.connected.connect(lambda name, audio: got.update(name=name))
     c.failed.connect(lambda msg: got.update(error=msg))
     c.frame_ready.connect(lambda img: got.update(frames=got["frames"] + 1, size=(img.width(), img.height())))
+    decode = c._opus.decode
+
+    def count(packet: bytes) -> bytes:
+        pcm = decode(packet)
+        got["sound"] += len(pcm)
+        return pcm
+
+    c._opus.decode = count
     c.start()
     return c, got
 
@@ -127,7 +135,9 @@ def main():
         tap("toggle")  # Allow
         wait("the picture arrives", lambda: got["frames"] >= 5 or got["error"], each=move_screen)
         assert got["error"] is None and got["name"], got
-        print(got, flush=True)
+        wait("sound and the phone's numbers arrive", lambda: (got["sound"] > 48000 and c.phone_stats) or got["error"])
+        assert got["error"] is None, got
+        print(got, c.phone_stats, flush=True)
     finally:
         c.stop()
 
