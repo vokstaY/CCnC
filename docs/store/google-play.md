@@ -26,7 +26,7 @@ Limits: 30 characters for the name, 80 for the short description.
 >
 > You need the free CCnC app for Windows: https://github.com/vokstaY/CCnC/releases
 >
-> Good to know: some apps don't allow their screen or sound to be captured. You can't control the phone from the computer. The connection is not encrypted, so don't cast on public networks.
+> Good to know: some apps don't allow their screen or sound to be captured. You can't control the phone from the computer. The connection between the phone and the computer is encrypted.
 
 ## Español
 
@@ -49,7 +49,7 @@ Limits: 30 characters for the name, 80 for the short description.
 >
 > Necesitas el programa gratuito CCnC para Windows: https://github.com/vokstaY/CCnC/releases
 >
-> Conviene saber: algunas aplicaciones no permiten capturar su pantalla o su sonido. No se puede controlar el móvil desde el ordenador. La conexión no está cifrada, así que no transmitas en redes públicas.
+> Conviene saber: algunas aplicaciones no permiten capturar su pantalla o su sonido. No se puede controlar el móvil desde el ordenador. La conexión entre el móvil y el ordenador está cifrada.
 
 ## Русский
 
@@ -72,7 +72,7 @@ Limits: 30 characters for the name, 80 for the short description.
 >
 > Нужна бесплатная программа CCnC для Windows: https://github.com/vokstaY/CCnC/releases
 >
-> Что стоит знать: некоторые приложения запрещают записывать свой экран или звук. Управлять телефоном с компьютера нельзя. Соединение не шифруется, поэтому не включайте трансляцию в общественных сетях.
+> Что стоит знать: некоторые приложения запрещают записывать свой экран или звук. Управлять телефоном с компьютера нельзя. Соединение между телефоном и компьютером шифруется.
 
 ## Graphics
 

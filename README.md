@@ -24,7 +24,7 @@ No USB debugging, no ADB, no drivers: just two ordinary apps.
 ### iPhone / iPad (AirPlay)
 
 1. In CCnC on the PC, open the **iPhone** tab. The receiver turns on by itself.
-   The first time, Windows asks about the firewall: allow access for **private networks**.
+   The first time, Windows asks about the firewall: allow access for **private networks**. That takes administrator rights; the Microsoft Store version doesn't need this step.
 2. On the iPhone, open *Control Center → Screen Mirroring* and choose **CCnC (PC name)**.
 3. The picture and sound appear in the CCnC window, with the same controls as for Android:
    stop, full screen, mute and volume.
@@ -50,7 +50,7 @@ Keys in the viewer window: `F11` or a double click for full screen, `Esc` to lea
 - AirPlay: Apple's protocol is closed, and UxPlay is the result of reverse engineering. An iOS update could break it
   until UxPlay is updated. Playing a video "to AirPlay" from YouTube and similar apps (as opposed to Screen Mirroring) is not supported.
 - Only one PC can be connected at a time. The phone asks before letting in a new PC and remembers the ones you allow.
-- The connection is not encrypted, so avoid casting on public networks.
+- The connection between an Android phone and the PC is encrypted (TLS 1.3). Devices on the same network can still see the phone's name, so CCnC is meant for home and work networks.
 
 ## Building from source
 
@@ -68,15 +68,15 @@ Windows EXE: `cd pc && pyinstaller --noconfirm ccnc.spec` (leaves out the parts 
 and run `bash pc/airplay/build_uxplay.sh pc/uxplay`. On Linux you can install `uxplay` from your distribution,
 and CCnC will find it in `PATH`. Set `CCNC_UXPLAY` to use another path and `CCNC_UXPLAY_ARGS` to pass extra uxplay options.
 
-**Testing without a phone:** `python tools/fake_phone.py` simulates a phone (test picture and a 440 Hz tone),
-and `python pc/tests/test_stream.py` is an automated end-to-end test.
+**Testing without a phone:** `python tools/fake_phone.py` simulates a phone (test picture and a 440 Hz tone; needs `openssl` in `PATH`),
+and `python pc/tests/test_stream.py` is an automated end-to-end test. `python tools/emulator_test.py CCnC.apk` casts from the real app in an Android emulator.
 
 How to publish a new version and sign the APK: [docs/release.md](docs/release.md).
 
 ## Protocol
 
 The phone is the server. Discovery: the PC sends UDP `CCNC?` to port 27184, and the phone answers `CCNC!|name|port|busy`.
-Stream: TCP 27183; after a handshake the phone sends packets of `u8 type | i64 pts | u32 length | data`
+Stream: TCP 27183 with TLS 1.3, the phone's certificate is self-signed; after a handshake the phone sends packets of `u8 type | i64 pts | u32 length | data`
 (H.264 Annex-B and 48 kHz stereo PCM). Details are in `android/.../Protocol.kt` and `pc/ccnc/protocol.py`.
 
 ## License and privacy
