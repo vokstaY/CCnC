@@ -3,8 +3,9 @@ package com.ccnc.mirror
 /**
  * Простой бинарный протокол (big-endian) поверх TCP.
  *
- * ПК -> телефон (рукопожатие): "CCNC" | u8 version | u16 nameLen | name(UTF-8)
+ * ПК -> телефон (рукопожатие): "CCNC" | u8 version | u16 nameLen | name(UTF-8) | 16 байт ключа ПК (с версии 2)
  * Телефон -> ПК (ответ):       "CCNC" | u8 version | u16 nameLen | name(UTF-8) | u8 flags
+ * Телефон отвечает только после «Разрешить этому ПК?», отказ — закрытое соединение.
  * Затем телефон шлёт пакеты:   u8 type | i64 ptsUs | i32 len | payload
  *
  * Поиск по сети: ПК шлёт UDP "CCNC?" на порт [DISCOVERY_PORT],
@@ -12,7 +13,8 @@ package com.ccnc.mirror
  */
 object Protocol {
     const val MAGIC = "CCNC"
-    const val VERSION = 1
+    const val VERSION = 2
+    const val PEER_KEY_BYTES = 16
     const val STREAM_PORT = 27183
     const val DISCOVERY_PORT = 27184
 

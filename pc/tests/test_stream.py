@@ -13,7 +13,41 @@ sys.path.insert(0, str(ROOT / "pc"))
 from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
 
 from ccnc.discovery import discover  # noqa: E402
-from ccnc.stream import StreamClient  # noqa: E402
+from ccnc.stream import StreamClient, pc_key  # noqa: E402
+
+
+def run_client(seconds: float, **fake_env) -> dict:
+    """Подключается к имитации телефона с заданным поведением и собирает сигналы."""
+    env = {**os.environ, **fake_env}
+    fake = subprocess.Popen([sys.executable, str(ROOT / "tools" / "fake_phone.py")], env=env)
+    try:
+        time.sleep(1.5)
+        app = QCoreApplication.instance() or QCoreApplication([])
+        client = StreamClient("127.0.0.1")
+        got = {"waiting": 0, "name": None, "error": None}
+        client.awaiting_approval.connect(lambda: got.update(waiting=got["waiting"] + 1))
+        client.connected.connect(lambda name, audio: got.update(name=name))
+        client.failed.connect(lambda msg: got.update(error=msg))
+        client.start()
+        QTimer.singleShot(int(seconds * 1000), app.quit)
+        app.exec()
+        client.stop()
+        return got
+    finally:
+        fake.kill()
+        fake.wait()
+
+
+def test_approval():
+    # 6 с больше прежнего таймаута в 5 с: человеку нужно время нажать «Разрешить»
+    got = run_client(8, CCNC_FAKE_DELAY="6")
+    assert got == {"waiting": 1, "name": "Тестовый телефон", "error": None}, got
+    got = run_client(4, CCNC_FAKE_DELAY="2", CCNC_FAKE_REJECT="1")
+    assert got["waiting"] == 1 and got["name"] is None and "Разрешить" in got["error"], got
+
+
+def test_pc_key_is_stable():
+    assert pc_key() == pc_key() and len(pc_key()) == 16
 
 
 def test_end_to_end():
@@ -40,8 +74,11 @@ def test_end_to_end():
         assert got["size"] == (540, 960)
     finally:
         fake.kill()
+        fake.wait()
 
 
 if __name__ == "__main__":
     test_end_to_end()
+    test_approval()
+    test_pc_key_is_stable()
     print("OK")

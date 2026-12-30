@@ -1,12 +1,13 @@
 """Подключение к телефону, декодирование H.264 и воспроизведение звука."""
 import queue
+import secrets
 import socket
 import threading
 import time
 
 import av
 import numpy as np
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtGui import QImage
 
 from . import protocol as P
@@ -17,6 +18,20 @@ except Exception:  # нет PortAudio — работаем без звука
     sd = None
 
 AV_CODEC_FLAG_LOW_DELAY = 1 << 19
+APPROVAL_TIMEOUT = 75  # телефон ждёт ответа 60 с, затем сам закрывает соединение
+
+
+def pc_key() -> bytes:
+    """Случайный ключ этого ПК; создаётся один раз и хранится в настройках."""
+    settings = QSettings("CCnC", "CCnC")
+    try:
+        key = bytes.fromhex(settings.value("pc_key", ""))
+    except (TypeError, ValueError):
+        key = b""
+    if len(key) != P.PEER_KEY_BYTES:
+        key = secrets.token_bytes(P.PEER_KEY_BYTES)
+        settings.setValue("pc_key", key.hex())
+    return key
 
 
 class AudioPlayer:
@@ -105,6 +120,7 @@ class AudioPlayer:
 class StreamClient(QObject):
     """Подключается к телефону и выдаёт кадры через сигнал frame_ready."""
 
+    awaiting_approval = Signal()       # телефон спрашивает «Разрешить этому ПК?»
     connected = Signal(str, bool)      # имя телефона, есть ли звук
     frame_ready = Signal(QImage)
     stats = Signal(str)
@@ -150,12 +166,18 @@ class StreamClient(QObject):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
             self._sock = sock
-            sock.sendall(P.build_hello(self.pc_name))
-            sock.settimeout(5)
+            sock.sendall(P.build_hello(self.pc_name, pc_key()))
+            sock.settimeout(1)
             try:
+                try:
+                    sock.recv(1, socket.MSG_PEEK)
+                except socket.timeout:
+                    self.awaiting_approval.emit()
+                sock.settimeout(APPROVAL_TIMEOUT)
                 name, flags = P.read_hello(sock)
             except (socket.timeout, ConnectionError):
-                raise ConnectionError("Телефон не ответил. Возможно, он уже транслирует на другой ПК.")
+                raise ConnectionError("Телефон не принял подключение: в нём не нажали «Разрешить» "
+                                      "или он уже транслирует на другой ПК.")
             sock.settimeout(None)
             has_audio = bool(flags & P.FLAG_AUDIO)
             if has_audio:

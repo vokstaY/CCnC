@@ -19,6 +19,12 @@ class ClientSession(
     var peerName: String = "ПК"
         private set
 
+    /** Постоянный случайный ключ ПК, чтобы не спрашивать о нём каждый раз. null у старых версий CCnC. */
+    var peerKey: String? = null
+        private set
+
+    val address: String = socket.inetAddress?.hostAddress.orEmpty()
+
     val isClosed: Boolean get() = closed.get()
 
     /** Читает приветствие ПК. Возвращает false, если это не наша программа. */
@@ -33,7 +39,13 @@ class ClientSession(
             val nameLen = input.readUnsignedShort()
             val name = ByteArray(nameLen)
             input.readFully(name)
-            peerName = String(name, Charsets.UTF_8).ifBlank { "ПК" }
+            // Имя показываем в вопросе «Разрешить этому ПК?», поэтому убираем переносы и обрезаем.
+            peerName = String(name, Charsets.UTF_8).filterNot { it.isISOControl() }.trim().take(60).ifBlank { "ПК" }
+            if (version >= 2) {
+                val key = ByteArray(Protocol.PEER_KEY_BYTES)
+                input.readFully(key)
+                peerKey = key.joinToString("") { "%02x".format(it) }
+            }
             socket.soTimeout = 0
             true
         } catch (_: Exception) {

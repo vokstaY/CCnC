@@ -84,9 +84,26 @@ cp LICENSE "$OUT/licenses/UxPlay-LICENSE.txt"
 cp "$HERE/uxplay-ccnc.patch" "$OUT/licenses/"
 cp "$WORK/ffmpeg/COPYING.LGPLv2.1" "$OUT/licenses/FFmpeg-LGPL-2.1.txt"
 cp "$WORK/gst/subprojects/gst-libav/COPYING" "$OUT/licenses/gst-libav-COPYING.txt"
-for pkg in gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad libplist openssl glib2; do
-  d="$PREFIX/share/licenses/$pkg"
-  [ -d "$d" ] && cp -r "$d" "$OUT/licenses/$pkg"
+cp "$HERE/build_uxplay.sh" "$HERE/UXPLAY_COMMIT" "$OUT/licenses/"
+cp "$HERE/../licenses/"{GPL-3.0,LGPL-2.1,LGPL-3.0}.txt "$OUT/licenses/"
+# Остальное взято из MSYS2: находим пакет каждого файла, кладём его лицензии и точную версию.
+LIST="$OUT/licenses/MSYS2-PACKAGES.txt"
+echo "Библиотеки из MSYS2 (исходники: https://packages.msys2.org, https://repo.msys2.org/mingw/sources/):" > "$LIST"
+ORIGINALS=()
+for f in "$OUT"/bin/* "$OUT"/lib/gstreamer-1.0/*.dll "$OUT"/libexec/gstreamer-1.0/*.exe; do
+  src="$PREFIX/${f#"$OUT"/}"
+  # свои сборки (UxPlay, FFmpeg, gst-libav) описаны в README.txt
+  if [ -f "$src" ] && cmp -s "$f" "$src"; then ORIGINALS+=("$src"); fi
+done
+[ "${#ORIGINALS[@]}" -gt 0 ] || { echo "не удалось определить пакеты MSYS2"; exit 1; }
+# pacman запускается медленно, поэтому спрашиваем обо всех файлах сразу
+mapfile -t PACKAGES < <(pacman -Qqo "${ORIGINALS[@]}" | sort -u)
+LC_ALL=C pacman -Qi "${PACKAGES[@]}" | awk -F' *: ' '
+  /^(Name|Version|URL|Licenses)/{printf "%s%s", (n++ ? " | " : ""), $2}
+  /^$/{if (n) print ""; n=0}' >> "$LIST"
+pacman -Ql "${PACKAGES[@]}" | { grep "/share/licenses/.*[^/]$" || true; } | while read -r pkg lic; do
+  mkdir -p "$OUT/licenses/${pkg#"$MINGW_PACKAGE_PREFIX"-}"
+  cp "$lic" "$OUT/licenses/${pkg#"$MINGW_PACKAGE_PREFIX"-}/"
 done
 cat > "$OUT/README.txt" <<TXT
 Модуль AirPlay для CCnC.
@@ -96,8 +113,9 @@ uxplay.exe собран из UxPlay (https://github.com/FDH2/UxPlay), лицен
 Исходный код UxPlay: https://github.com/FDH2/UxPlay/tree/$COMMIT
 FFmpeg $FF_VER (LGPL-2.1) собран из https://github.com/FFmpeg/FFmpeg/tree/n$FF_VER только с декодерами
 AAC и ALAC, gst-libav $GST_VER — из https://github.com/GStreamer/gstreamer/tree/$GST_VER/subprojects/gst-libav
-(параметры сборки — в pc/airplay/build_uxplay.sh репозитория CCnC). GStreamer, GLib и остальные
-библиотеки взяты из MSYS2 (https://packages.msys2.org). Лицензии — в папке licenses.
+(параметры сборки — в licenses/build_uxplay.sh). GStreamer, GLib и остальные
+библиотеки взяты из MSYS2, точные версии и лицензии — в licenses/MSYS2-PACKAGES.txt.
+Чтобы пересобрать модуль самому: licenses/build_uxplay.sh (запускать в MSYS2 UCRT64).
 TXT
 
 echo "== Самые большие файлы:"

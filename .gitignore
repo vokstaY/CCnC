@@ -9,3 +9,6 @@ pc/dist/
 pc/package/
 pc/uxplay/
 !pc/ccnc.spec
+pc/ffmpeg-out/
+*.pfx
+CCNC_KEYSTORE*

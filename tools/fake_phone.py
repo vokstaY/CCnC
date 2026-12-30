@@ -1,9 +1,11 @@
 """Имитация телефона для проверки программы на ПК без Android.
 
 Запуск:  python tools/fake_phone.py
+CCNC_FAKE_DELAY=2 — ответить через 2 с, CCNC_FAKE_REJECT=1 — отказать («Не разрешать»).
 Отвечает на поиск, шлёт тестовую картинку H.264 и тон 440 Гц.
 """
 import math
+import os
 import socket
 import struct
 import sys
@@ -41,6 +43,12 @@ def serve(conn, frames_limit=None):
     assert f.read(4) == P.MAGIC
     _v, n = struct.unpack(">BH", f.read(3))
     print("ПК подключился:", f.read(n).decode())
+    assert len(f.read(P.PEER_KEY_BYTES)) == P.PEER_KEY_BYTES
+    time.sleep(float(os.environ.get("CCNC_FAKE_DELAY", "0")))
+    if os.environ.get("CCNC_FAKE_REJECT"):
+        f.close()
+        conn.close()
+        return
     name = NAME.encode()
     conn.sendall(P.MAGIC + struct.pack(">BH", 1, len(name)) + name + bytes([P.FLAG_AUDIO]))
     lock = threading.Lock()
