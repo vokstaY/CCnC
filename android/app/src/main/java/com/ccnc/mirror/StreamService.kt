@@ -30,6 +30,8 @@ class StreamService : Service() {
     sealed class State {
         object Idle : State()
         data class Waiting(val ips: List<String>) : State()
+        /** Компьютер peer просит показать экран; ответ передаётся в [onAnswer]. */
+        data class Confirm(val peer: String) : State()
         data class Streaming(val peer: String) : State()
         data class Error(val message: String) : State()
     }
@@ -94,7 +96,7 @@ class StreamService : Service() {
         // На Android 14+ startForeground обязан быть вызван ДО getMediaProjection.
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Ожидание подключения ПК…"),
+            buildNotification("Ждём компьютер. Откройте на нём CCnC."),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         )
 
@@ -109,7 +111,7 @@ class StreamService : Service() {
         val mpm = getSystemService(MediaProjectionManager::class.java)
         val p = if (data != null) mpm.getMediaProjection(resultCode, data) else null
         if (p == null) {
-            setState(State.Error("Нет разрешения на запись экрана"))
+            setState(State.Error("Android не дал разрешение на показ экрана. Попробуйте ещё раз."))
             stopSelf()
             return START_NOT_STICKY
         }
@@ -145,7 +147,7 @@ class StreamService : Service() {
             setState(State.Waiting(NetUtil.localIpv4Addresses()))
         } catch (e: Exception) {
             Log.e(TAG, "start failed", e)
-            setState(State.Error("Не удалось запустить: ${e.message}"))
+            setState(State.Error("Попробуйте ещё раз. Если не поможет, перезапустите CCnC."))
             stopSelf()
         }
     }
@@ -170,7 +172,7 @@ class StreamService : Service() {
             if (serverSocket?.isClosed != true) {
                 Log.e(TAG, "server failed", e)
                 control.post {
-                    setState(State.Error("Порт ${Protocol.STREAM_PORT} занят или сеть недоступна"))
+                    setState(State.Error("Нет связи с сетью. Проверьте Wi-Fi или кабель и попробуйте ещё раз."))
                 }
             }
         }
@@ -198,7 +200,7 @@ class StreamService : Service() {
             enc.start(size.first, size.second)
         } catch (e: Exception) {
             Log.e(TAG, "encoder start failed", e)
-            setState(State.Error("Кодировщик видео не запустился: ${e.message}"))
+            setState(State.Error("Телефон не смог подготовить картинку. Выберите «Плавнее» и попробуйте ещё раз."))
             s.close()
             return
         }
@@ -264,8 +266,9 @@ class StreamService : Service() {
     private fun setState(s: State) {
         state = s
         val text = when (s) {
-            is State.Waiting -> "Ожидание подключения ПК…"
-            is State.Streaming -> "Трансляция на «${s.peer}»"
+            is State.Waiting -> "Ждём компьютер. Откройте на нём CCnC."
+            is State.Confirm -> "Компьютер «${s.peer}» хочет видеть ваш экран"
+            is State.Streaming -> "Ваш экран видно на компьютере «${s.peer}»"
             is State.Error -> s.message
             State.Idle -> null
         }
@@ -293,7 +296,7 @@ class StreamService : Service() {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Остановить", stop).build())
+            .addAction(Notification.Action.Builder(null, "Закончить", stop).build())
             .build()
     }
 
@@ -314,6 +317,10 @@ class StreamService : Service() {
         @Volatile
         var state: State = State.Idle
             private set
+
+        /** Ответ человека на State.Confirm: true — разрешить. Вызывается в главном потоке. */
+        @Volatile
+        var onAnswer: ((Boolean) -> Unit)? = null
 
         /** Слушатель для экрана приложения; вызывается в главном потоке. */
         var listener: ((State) -> Unit)? = null

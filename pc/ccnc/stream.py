@@ -155,7 +155,7 @@ class StreamClient(QObject):
             try:
                 name, flags = P.read_hello(sock)
             except (socket.timeout, ConnectionError):
-                raise ConnectionError("Телефон не ответил. Возможно, он уже транслирует на другой ПК.")
+                raise ConnectionError("Телефон не ответил. Возможно, он уже показывает экран другому компьютеру.")
             sock.settimeout(None)
             has_audio = bool(flags & P.FLAG_AUDIO)
             if has_audio:
@@ -181,9 +181,11 @@ class StreamClient(QObject):
                     last_stats = now
         except Exception as e:
             if not self._stop.is_set():
-                msg = str(e) or e.__class__.__name__
-                if isinstance(e, (socket.timeout, ConnectionRefusedError)):
-                    msg = "Не удалось подключиться. Проверьте, что на телефоне нажата «Начать трансляцию»."
+                if isinstance(e, P.ProtocolError) or (isinstance(e, ConnectionError) and e.errno is None):
+                    msg = str(e)  # наши собственные понятные сообщения
+                else:
+                    msg = ("Телефон не отвечает. Проверьте, что на нём нажата кнопка «Начать трансляцию» "
+                           "и он в одной сети с компьютером.")
                 self.failed.emit(msg)
         finally:
             self._video_q.put(None)

@@ -1,4 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">CCnC</string>
+
+    <string name="idle_title">Покажите экран на компьютере</string>
+    <string name="idle_text">По Wi-Fi или кабелю, вместе со звуком.</string>
+    <string name="no_permission">Чтобы показать экран, нажмите «Начать» и в окне Android.</string>
+    <string name="audio">Передавать звук</string>
+    <string name="quality">Картинка</string>
+    <string name="quality_sharp">Чётче</string>
+    <string name="quality_smooth">Плавнее</string>
+    <string name="start">Начать трансляцию</string>
+
+    <string name="waiting_title">Теперь откройте CCnC на компьютере</string>
+    <string name="waiting_text">Выберите там <b>%1$s</b> и нажмите «Показать».</string>
+    <string name="help_link"><u>Компьютер не видит телефон?</u></string>
+    <string name="help_text"><b>По Wi-Fi.</b> Подключите телефон и компьютер к одной сети. Гостевая сеть обычно не подходит.\n\n<b>По кабелю.</b> Включите в настройках телефона «USB-модем».\n\n<b>По адресу.</b> На компьютере нажмите «Телефон не появляется?» и введите:\n<b>%1$s</b></string>
+    <string name="no_network">телефон не подключён к сети</string>
+    <string name="cancel">Отменить</string>
+
+    <string name="confirm_title">Разрешить этому компьютеру?</string>
+    <string name="confirm_text"><b>%1$s</b> хочет видеть ваш экран. Разрешайте, только если это ваш компьютер или вы знаете, чей он.</string>
+    <string name="allow">Разрешить</string>
+    <string name="deny">Не разрешать</string>
+
+    <string name="live_title">Ваш экран на компьютере</string>
+    <string name="live_text">Там видно всё, что вы открываете, и уведомления тоже.</string>
+    <string name="live_audio">Звук играет и на телефоне. Если мешает, убавьте громкость здесь.</string>
+    <string name="finish">Закончить</string>
+
+    <string name="error_title">Не получилось начать трансляцию</string>
+    <string name="retry">Попробовать снова</string>
 </resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_background">#1C1F26</color>
+    <color name="teal">#3DDBC8</color>
+    <color name="on_teal">#0D2421</color>
+    <!-- Светлая тема; тёмная в values-night -->
+    <color name="bg">#FFFFFF</color>
+    <color name="card">#F1F2F4</color>
+    <color name="ink">#1C1F26</color>
+    <color name="muted">#575E6B</color>
+    <color name="muted_small">#666D7A</color>
+    <color name="muted_on_ink">#A9B0BD</color>
+    <color name="link">#0A6E63</color>
+    <color name="stage">#1C1F26</color>
+    <color name="switch_off">#858C99</color>
+    <color name="ripple">#331C1F26</color>
+</resources>

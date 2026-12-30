@@ -54,6 +54,8 @@ jobs:
           pip install -r pc/requirements.txt zeroconf
       - name: End-to-end test with fake phone
         run: python pc/tests/test_stream.py
+      - name: Window test with fake phone
+        run: python pc/tests/test_ui.py
       - name: AirPlay RTP receiver test
         run: python pc/tests/test_airplay_stream.py
       - name: Build UxPlay (Linux)
