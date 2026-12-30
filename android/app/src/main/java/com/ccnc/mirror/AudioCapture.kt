@@ -9,8 +9,8 @@ import android.media.projection.MediaProjection
 import android.util.Log
 
 /**
- * Захватывает звук, который проигрывают приложения на телефоне (Android 10+).
- * Важно: приложения могут запретить захват своего звука (часть стримингов, звонки).
+ * Captures the sound that apps play on the phone (Android 10+).
+ * Note: apps can forbid capturing their sound (some streaming services, calls).
  */
 class AudioCapture(
     private val projection: MediaProjection,
@@ -22,7 +22,7 @@ class AudioCapture(
     @Volatile
     private var running = false
 
-    /** @return true, если захват звука удалось запустить. */
+    /** @return true if audio capture has started. */
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
         return try {
@@ -83,7 +83,7 @@ class AudioCapture(
 
     companion object {
         private const val TAG = "CCnC"
-        // 10 мс стерео 16 бит при 48 кГц
+        // 10 ms of 16-bit stereo at 48 kHz
         const val CHUNK_BYTES = 480 * 2 * 2
     }
 }

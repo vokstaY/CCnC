@@ -34,12 +34,12 @@ class StreamService : Service() {
     sealed class State {
         object Idle : State()
         data class Waiting(val ips: List<String>) : State()
-        /** Компьютер peer просит показать экран; ответ передаётся в [onAnswer]. */
+        /** The computer peer asks to see the screen; the answer goes to [onAnswer]. */
         data class Confirm(val peer: String) : State()
         data class Streaming(val peer: String) : State()
-        /** Телефон заблокировали, и Android остановил показ. */
+        /** The phone was locked and Android stopped the cast. */
         object Locked : State()
-        data class Error(val message: String) : State()
+        data class Error(val messageId: Int) : State()
     }
 
     private lateinit var control: Handler
@@ -52,10 +52,10 @@ class StreamService : Service() {
     @Volatile
     private var session: ClientSession? = null
     @Volatile
-    private var pending: ClientSession? = null  // ПК, о котором спрашиваем пользователя
+    private var pending: ClientSession? = null  // the PC we are asking the user about
     private var requestId = 0
     private val confirmTimeout = Runnable { pending?.let { answer(it, false) } }
-    private val rejectedUntil = HashMap<String, Long>()  // адрес ПК -> когда можно спросить снова
+    private val rejectedUntil = HashMap<String, Long>()  // PC address -> when it may ask again
     private var serverSocket: ServerSocket? = null
     private var discovery: DiscoveryResponder? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -74,7 +74,7 @@ class StreamService : Service() {
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY) return
-            // Поворот экрана: перезапускаем кодировщик с новыми размерами.
+            // Screen rotation: restart the encoder with the new size.
             val size = captureSize()
             if (size != currentSize && session != null) {
                 try {
@@ -112,10 +112,10 @@ class StreamService : Service() {
         }
         if (intent?.action != ACTION_START || projection != null) return START_NOT_STICKY
 
-        // На Android 14+ startForeground обязан быть вызван ДО getMediaProjection.
+        // On Android 14+ startForeground must be called BEFORE getMediaProjection.
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Ждём компьютер. Откройте на нём CCnC."),
+            buildNotification(getString(R.string.waiting_notice)),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         )
 
@@ -130,7 +130,7 @@ class StreamService : Service() {
         val mpm = getSystemService(MediaProjectionManager::class.java)
         val p = if (data != null) mpm.getMediaProjection(resultCode, data) else null
         if (p == null) {
-            setState(State.Error("Android не дал разрешение на показ экрана. Попробуйте ещё раз."))
+            setState(State.Error(R.string.error_permission))
             stopSelf()
             return START_NOT_STICKY
         }
@@ -162,7 +162,7 @@ class StreamService : Service() {
             wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ccnc")
                 .apply { setReferenceCounted(false); acquire() }
 
-            // FLAG_KEEP_SCREEN_ON действует только в окне CCnC, а показывают обычно другие приложения.
+            // FLAG_KEEP_SCREEN_ON works only in the CCnC window, while people usually cast other apps.
             @Suppress("DEPRECATION")
             screenLock = getSystemService(PowerManager::class.java).newWakeLock(
                 PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "ccnc:screen"
@@ -174,17 +174,17 @@ class StreamService : Service() {
             setState(State.Waiting(NetUtil.localIpv4Addresses()))
         } catch (e: Exception) {
             Log.e(TAG, "start failed", e)
-            setState(State.Error("Попробуйте ещё раз. Если не поможет, перезапустите CCnC."))
+            setState(State.Error(R.string.error_start))
             stopSelf()
         }
     }
 
     /**
-     * Показ остановила система (в потоке [control]). С Android 15 QPR1 она делает это при каждой
-     * блокировке экрана, и продолжить можно только с новым разрешением пользователя.
+     * The system stopped the cast (on the [control] thread). Since Android 15 QPR1 it does so every time
+     * the screen is locked, and casting can only continue with a new permission from the user.
      */
     private fun onProjectionStopped() {
-        if (projection == null) return  // остановили сами в onDestroy
+        if (projection == null) return  // we stopped it ourselves in onDestroy
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
             !getSystemService(PowerManager::class.java).isInteractive
         if (locked) {
@@ -204,7 +204,9 @@ class StreamService : Service() {
             while (!server.isClosed) {
                 val socket = server.accept()
                 val s = try {
-                    ClientSession.open(socket, tls) { closed -> control.post { onSessionClosed(closed) } }
+                    ClientSession.open(socket, tls, getString(R.string.unknown_pc)) { closed ->
+                        control.post { onSessionClosed(closed) }
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "no secure connection", e)
                     socket.close()
@@ -220,17 +222,17 @@ class StreamService : Service() {
             if (serverSocket?.isClosed != true) {
                 Log.e(TAG, "server failed", e)
                 control.post {
-                    setState(State.Error("Нет связи с сетью. Проверьте Wi-Fi или кабель и попробуйте ещё раз."))
+                    setState(State.Error(R.string.error_network))
                 }
             }
         }
     }
 
-    /** Знакомый ПК подключаем сразу, о новом спрашиваем пользователя. */
+    /** A known PC connects right away; for a new one we ask the user. */
     private fun requestSession(s: ClientSession) {
         val blocked = (rejectedUntil[s.address] ?: 0) > SystemClock.elapsedRealtime()
         if (session != null || pending != null || virtualDisplay == null || s.isClosed || blocked) {
-            // Уже идёт трансляция на другой ПК или этому только что отказали.
+            // Already casting to another PC, or this one has just been refused.
             s.close()
             return
         }
@@ -286,7 +288,7 @@ class StreamService : Service() {
             enc.start(size.first, size.second)
         } catch (e: Exception) {
             Log.e(TAG, "encoder start failed", e)
-            setState(State.Error("Телефон не смог подготовить картинку. Выберите «Плавнее» и попробуйте ещё раз."))
+            setState(State.Error(R.string.error_encoder))
             s.close()
             return
         }
@@ -297,12 +299,12 @@ class StreamService : Service() {
             val a = AudioCapture(projection) { pts, data, len -> s.send(Protocol.TYPE_AUDIO_PCM, pts, data, len) }
             if (a.start()) audio = a
         }
-        screenLock?.acquire()  // отпускаем в onSessionClosed
+        screenLock?.acquire()  // released in onSessionClosed
         setState(State.Streaming(s.peerName))
     }
 
     private fun onSessionClosed(s: ClientSession) {
-        if (pending === s) {  // ПК передумал, пока мы спрашивали
+        if (pending === s) {  // the PC gave up while we were asking
             clearPending()
             setState(State.Waiting(NetUtil.localIpv4Addresses()))
             return
@@ -317,7 +319,7 @@ class StreamService : Service() {
         if (projection != null) setState(State.Waiting(NetUtil.localIpv4Addresses()))
     }
 
-    /** Размер картинки: как у экрана, но длинная сторона не больше maxSide, кратно 8. */
+    /** Picture size: same as the screen, but the long side is at most maxSide; a multiple of 8. */
     private fun captureSize(): Pair<Int, Int> {
         val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val p = Point()
@@ -338,7 +340,7 @@ class StreamService : Service() {
             } catch (_: Exception) {
             }
             val p = projection
-            projection = null  // дальше состояние «Ждём компьютер» уже не нужно
+            projection = null  // the "waiting for the computer" state is no longer needed
             pending?.let { clearPending(); it.close() }
             session?.let { onSessionClosed(it); it.close() }
             try { serverSocket?.close() } catch (_: Exception) {}
@@ -358,14 +360,14 @@ class StreamService : Service() {
         super.onDestroy()
     }
 
-    /** [onAnswer] нужен только для [State.Confirm]: ответ относится именно к этому ПК. */
+    /** [onAnswer] is needed only for [State.Confirm]: the answer is about this very PC. */
     private fun setState(s: State, onAnswer: ((Boolean) -> Unit)? = null) {
         state = s
         val text = when (s) {
-            is State.Waiting -> "Ждём компьютер. Откройте на нём CCnC."
-            is State.Confirm -> "Компьютер «${s.peer}» хочет видеть ваш экран"
-            is State.Streaming -> "Ваш экран видно на компьютере «${s.peer}»"
-            is State.Error -> s.message
+            is State.Waiting -> getString(R.string.waiting_notice)
+            is State.Confirm -> getString(R.string.confirm_notice, s.peer)
+            is State.Streaming -> getString(R.string.live_notice, s.peer)
+            is State.Error -> getString(s.messageId)
             State.Idle, State.Locked -> null
         }
         if (text != null && projection != null) {
@@ -378,10 +380,12 @@ class StreamService : Service() {
     }
 
     private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "Трансляция", NotificationManager.IMPORTANCE_LOW)
-        // Отдельный канал: вопрос о новом ПК должен всплывать поверх других приложений.
+        val channel = NotificationChannel(
+            CHANNEL_ID, getString(R.string.channel_stream), NotificationManager.IMPORTANCE_LOW
+        )
+        // A separate channel: the question about a new PC must pop up over other apps.
         val questions = NotificationChannel(
-            CONFIRM_CHANNEL_ID, "Запросы на подключение", NotificationManager.IMPORTANCE_HIGH
+            CONFIRM_CHANNEL_ID, getString(R.string.channel_requests), NotificationManager.IMPORTANCE_HIGH
         )
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(channel, questions))
     }
@@ -399,12 +403,12 @@ class StreamService : Service() {
         }
         return Notification.Builder(this, CONFIRM_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Разрешить этому ПК?")
-            .setContentText("«${s.peerName}» (${s.address}) увидит экран телефона")
+            .setContentTitle(getString(R.string.question_title))
+            .setContentText(getString(R.string.question_text, s.peerName, s.address))
             .setContentIntent(open)
             .setTimeoutAfter(CONFIRM_TIMEOUT_MS)
-            .addAction(action("Не разрешать", 2, ACTION_DENY))
-            .addAction(action("Разрешить", 3, ACTION_ALLOW))
+            .addAction(action(getString(R.string.deny), 2, ACTION_DENY))
+            .addAction(action(getString(R.string.allow), 3, ACTION_ALLOW))
             .build()
     }
 
@@ -434,7 +438,7 @@ class StreamService : Service() {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Закончить", stop).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.finish), stop).build())
             .build()
     }
 
@@ -467,23 +471,23 @@ class StreamService : Service() {
         var state: State = State.Idle
             private set
 
-        /** Слушатель для экрана приложения; вызывается в главном потоке. */
+        /** Listener for the app's screen; called on the main thread. */
         var listener: ((State) -> Unit)? = null
 
-        /** Ответ на [State.Confirm]; вызывать из главного потока. */
+        /** Answer to [State.Confirm]; call it from the main thread. */
         @Volatile
         var onAnswer: ((Boolean) -> Unit)? = null
 
         private fun peers(context: Context) = context.getSharedPreferences("peers", Context.MODE_PRIVATE)
 
-        /** Ключи ПК, которые подключаются без вопроса. */
+        /** Keys of the PCs that connect without a question. */
         fun allowedPeers(context: Context): Set<String> =
             peers(context).getStringSet(PEERS_KEY, null).orEmpty()
 
         private fun rememberPeer(context: Context, key: String) =
             peers(context).edit().putStringSet(PEERS_KEY, allowedPeers(context) + key).apply()
 
-        /** После этого CCnC снова спросит о каждом ПК. */
+        /** After this CCnC asks about every PC again. */
         fun forgetPeers(context: Context) = peers(context).edit().clear().apply()
 
         fun start(context: Context, resultCode: Int, data: Intent, audio: Boolean, maxSide: Int) {

@@ -8,9 +8,9 @@ import android.util.Log
 import android.view.Surface
 
 /**
- * Кодирует содержимое VirtualDisplay в H.264 и отдаёт пакеты в [sink].
- * VirtualDisplay один на всю сессию MediaProjection (на Android 14+ его нельзя создать повторно),
- * поэтому кодировщик лишь подменяет у него Surface.
+ * Encodes the contents of a VirtualDisplay to H.264 and passes the packets to [sink].
+ * There is one VirtualDisplay per MediaProjection session (Android 14+ does not allow creating it again),
+ * so the encoder only swaps its Surface.
  */
 class ScreenEncoder(
     private val display: VirtualDisplay,
@@ -33,7 +33,7 @@ class ScreenEncoder(
         try {
             c.configure(buildFormat(width, height), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         } catch (e: Exception) {
-            // Некоторые кодировщики не тянут большие размеры с нашими параметрами.
+            // Some encoders cannot handle large sizes with our settings.
             Log.w(TAG, "configure failed for ${width}x$height, retrying with defaults", e)
             c.reset()
             val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
@@ -85,11 +85,11 @@ class ScreenEncoder(
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         f.setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
         f.setInteger(MediaFormat.KEY_FRAME_RATE, 60)
-        // Экран на 120 Гц даёт вдвое больше кадров, чем нужно: лишние забивают Wi-Fi и декодер ПК.
+        // A 120 Hz screen gives twice as many frames as needed: the extra ones clog Wi-Fi and the PC's decoder.
         f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 60f)
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
-        // Экран остановился: ещё несколько раз закодировать последний кадр, чтобы он точно дошёл
-        // и стал чётким. Повторов немного, дальше кадров нет, пока экран неподвижен.
+        // The screen has stopped changing: encode the last frame a few more times so that it surely arrives
+        // and becomes sharp. There are only a few repeats, then no frames until the screen changes.
         f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
         f.setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
         f.setInteger(MediaFormat.KEY_LATENCY, 0)

@@ -1,6 +1,6 @@
-"""Приём RTP от UxPlay: H.264 (rtph264pay) и PCM (rtpL16pay) от тестовых конвейеров GStreamer.
+"""RTP reception from UxPlay: H.264 (rtph264pay) and PCM (rtpL16pay) from GStreamer test pipelines.
 
-Нужен gst-launch-1.0 с x264enc (gstreamer1.0-tools, gstreamer1.0-plugins-ugly), иначе тест пропускается.
+Needs gst-launch-1.0 with x264enc (gstreamer1.0-tools, gstreamer1.0-plugins-ugly), otherwise the test is skipped.
 """
 import os
 import shutil
@@ -19,7 +19,7 @@ from ccnc.airplay_stream import AirPlayStream, H264Depacketizer  # noqa: E402
 
 
 def test_depacketizer_fu_a():
-    nal = bytes([0x65]) + bytes(range(256)) * 10      # IDR-срез, порезанный на FU-A
+    nal = bytes([0x65]) + bytes(range(256)) * 10      # an IDR slice split into FU-A
     payload, packets, seq = nal[1:], [], 100
     chunks = [payload[i:i + 1000] for i in range(0, len(payload), 1000)]
     for i, chunk in enumerate(chunks):
@@ -39,7 +39,7 @@ def test_stream_from_gstreamer():
     gst = shutil.which("gst-launch-1.0")
     if not gst or subprocess.run([shutil.which("gst-inspect-1.0") or "false", "x264enc"],
                                  capture_output=True).returncode != 0:
-        print("SKIP: нет gst-launch-1.0/x264enc")
+        print("SKIP: gst-launch-1.0/x264enc is missing")
         return
     app = QCoreApplication.instance() or QCoreApplication([])
     st = AirPlayStream()

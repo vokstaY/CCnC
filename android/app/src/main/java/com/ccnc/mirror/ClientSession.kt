@@ -9,17 +9,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 
-/** Одно подключение программы на ПК. Пакеты пишут потоки видео и звука, поэтому send() синхронизирован. */
+/** One connection from the PC program. The video and audio threads both write packets, so send() is synchronized. */
 class ClientSession private constructor(
     private val raw: Socket,
     private val socket: SSLSocket,
+    private val unknownName: String,
     private val onClosed: (ClientSession) -> Unit,
 ) {
     private val input = DataInputStream(socket.getInputStream())
     private val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 128 * 1024))
     private val closed = AtomicBoolean(false)
 
-    var peerName: String = "ПК"
+    var peerName: String = unknownName
         private set
 
     /** Permanent key of the PC for this phone, so we don't ask about it every time. */
@@ -30,7 +31,7 @@ class ClientSession private constructor(
 
     val isClosed: Boolean get() = closed.get()
 
-    /** Читает приветствие ПК. Возвращает false, если это не наша программа. */
+    /** Reads the PC's greeting. Returns false if it is not our program. */
     fun readHello(): Boolean {
         return try {
             val magic = ByteArray(4)
@@ -41,8 +42,8 @@ class ClientSession private constructor(
             val nameLen = input.readUnsignedShort()
             val name = ByteArray(nameLen)
             input.readFully(name)
-            // Имя показываем в вопросе «Разрешить этому ПК?», поэтому убираем переносы и обрезаем.
-            peerName = String(name, Charsets.UTF_8).filterNot { it.isISOControl() }.trim().take(60).ifBlank { "ПК" }
+            // The name appears in the "Allow this PC?" question, so strip line breaks and cut it short.
+            peerName = String(name, Charsets.UTF_8).filterNot { it.isISOControl() }.trim().take(60).ifBlank { unknownName }
             val key = ByteArray(Protocol.PEER_KEY_BYTES)
             input.readFully(key)
             peerKey = key.joinToString("") { "%02x".format(it) }
@@ -91,18 +92,18 @@ class ClientSession private constructor(
         send(Protocol.TYPE_VIDEO_SIZE, 0, b, 8)
     }
 
-    /** Сообщает ПК причину конца трансляции. Не ждёт дольше [timeoutMs], если сеть стоит. */
+    /** Tells the PC why the cast ended. Waits no longer than [timeoutMs] if the network is stuck. */
     fun sendEnd(reason: Int, timeoutMs: Long = 500) {
         val t = Thread({ send(Protocol.TYPE_END, 0, byteArrayOf(reason.toByte()), 1) }, "ccnc-end")
         t.start()
         try { t.join(timeoutMs) } catch (_: InterruptedException) {}
     }
 
-    /** Ждёт, пока ПК закроет соединение (ПК ничего не шлёт после приветствия). */
+    /** Waits until the PC closes the connection (the PC sends nothing after the greeting). */
     fun watchDisconnect() {
         Thread({
             try {
-                while (input.read() >= 0) { /* игнорируем */ }
+                while (input.read() >= 0) { /* ignore */ }
             } catch (_: Exception) {
             }
             close()
@@ -125,7 +126,7 @@ class ClientSession private constructor(
         private const val HELLO_TIMEOUT_MS = 5000
 
         /** Encrypts a new connection. Throws if the other side does not speak TLS. */
-        fun open(raw: Socket, tls: SSLContext, onClosed: (ClientSession) -> Unit): ClientSession {
+        fun open(raw: Socket, tls: SSLContext, unknownName: String, onClosed: (ClientSession) -> Unit): ClientSession {
             raw.tcpNoDelay = true
             raw.soTimeout = HELLO_TIMEOUT_MS
             val socket = tls.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, raw.port, true) as SSLSocket
@@ -133,7 +134,7 @@ class ClientSession private constructor(
             socket.enabledProtocols = arrayOf("TLSv1.3")
             socket.soTimeout = HELLO_TIMEOUT_MS
             socket.startHandshake()
-            return ClientSession(raw, socket, onClosed)
+            return ClientSession(raw, socket, unknownName, onClosed)
         }
     }
 }

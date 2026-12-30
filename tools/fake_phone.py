@@ -1,10 +1,10 @@
-"""Имитация телефона для проверки программы на ПК без Android.
+"""Simulates a phone so the PC program can be tested without Android.
 
-Запуск:  python tools/fake_phone.py
-CCNC_FAKE_DELAY=2 — ответить через 2 с, CCNC_FAKE_REJECT=1 — отказать («Не разрешать»).
-CCNC_FAKE_BURST=1 — 90 кадров разом (сеть «отвисла»), затем экран неподвижен: идёт только звук.
-CCNC_FAKE_LOCK=1 — в конце сообщить, что телефон заблокировали.
-Отвечает на поиск, шлёт тестовую картинку H.264 и тон 440 Гц.
+Run:  python tools/fake_phone.py
+CCNC_FAKE_DELAY=2: answer after 2 s, CCNC_FAKE_REJECT=1: refuse ("Don't allow").
+CCNC_FAKE_BURST=1: 90 frames at once (the network "hung"), then the screen is still: only sound goes on.
+CCNC_FAKE_LOCK=1: at the end, report that the phone was locked.
+Answers discovery, sends a test H.264 picture and a 440 Hz tone.
 """
 import math
 import os
@@ -25,7 +25,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pc"))
 from ccnc import protocol as P  # noqa: E402
 
-NAME = "Тестовый телефон"
+NAME = "Test phone"
 BURST_FRAMES = 90
 
 
@@ -61,7 +61,7 @@ def serve(conn, frames_limit=None):
     f = conn.makefile("rb")
     assert f.read(4) == P.MAGIC
     _v, n = struct.unpack(">BH", f.read(3))
-    print("ПК подключился:", f.read(n).decode())
+    print("PC connected:", f.read(n).decode())
     assert len(f.read(P.PEER_KEY_BYTES)) == P.PEER_KEY_BYTES
     time.sleep(float(os.environ.get("CCNC_FAKE_DELAY", "0")))
     if os.environ.get("CCNC_FAKE_REJECT"):
@@ -124,7 +124,7 @@ def serve(conn, frames_limit=None):
         pass
     stop.set()
     conn.close()
-    print("ПК отключился")
+    print("PC disconnected")
 
 
 def main():
@@ -134,7 +134,7 @@ def main():
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("", P.STREAM_PORT))
     srv.listen(1)
-    print(f"Жду ПК на порту {P.STREAM_PORT}…")
+    print(f"Waiting for the PC on port {P.STREAM_PORT}…")
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else None
     while True:
         conn, _ = srv.accept()

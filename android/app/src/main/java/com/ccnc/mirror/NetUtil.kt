@@ -7,7 +7,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 
 object NetUtil {
-    /** Все IPv4-адреса телефона (Wi-Fi, USB-модем и т.д.), кроме loopback. */
+    /** All IPv4 addresses of the phone (Wi-Fi, USB tethering and so on) except loopback. */
     fun localIpv4Addresses(): List<String> {
         val result = mutableListOf<String>()
         try {

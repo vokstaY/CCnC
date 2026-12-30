@@ -36,7 +36,7 @@ Replace the parts in square brackets. Only a person with a real phone can record
 > With an Android phone (Android 10 or later):
 > 1. Install CCnC.apk from https://github.com/vokstaY/CCnC/releases/latest on the phone.
 > 2. Connect the phone and the PC to the same Wi-Fi network, or use a USB cable and turn on USB tethering on the phone.
-> 3. Tap "Start casting" on the phone, click "Show" on the PC, then tap "Allow" on the phone.
+> 3. Tap "Start sharing" on the phone, click "Show" on the PC, then tap "Allow" on the phone.
 >
 > With an iPhone or iPad: open the iPhone tab in CCnC, then on the iPhone open Control Center, Screen Mirroring, and choose "CCnC (PC name)".
 >
@@ -54,7 +54,7 @@ Don't type angle brackets in Partner Center: the Store cuts them out together wi
 >
 > CCnC shows your phone's screen on your computer, with sound.
 >
-> Android: tap "Start casting" on the phone, click "Show" next to its name on the computer and, the first time, confirm the connection on the phone.
+> Android: tap "Start sharing" on the phone, click "Show" next to its name on the computer and, the first time, confirm the connection on the phone.
 > iPhone and iPad: open the iPhone tab in CCnC, then on the iPhone open Control Center, Screen Mirroring, and choose your computer.
 >
 > • Over Wi-Fi, and with Android also over a USB cable with USB tethering.
@@ -67,18 +67,18 @@ Don't type angle brackets in Partner Center: the Store cuts them out together wi
 
 ### Español
 
-> Necesitas un móvil con Android 10 o posterior y la aplicación gratuita CCnC para él (https://github.com/vokstaY/CCnC/releases), o bien un iPhone o iPad.
+> Necesitas un teléfono con Android 10 o posterior y la aplicación gratuita CCnC para él (https://github.com/vokstaY/CCnC/releases), o bien un iPhone o iPad.
 >
-> CCnC muestra la pantalla del móvil en el ordenador, con sonido.
+> CCnC muestra la pantalla del teléfono en el PC, con sonido.
 >
-> Android: pulsa «Empezar a transmitir» en el móvil, haz clic en «Mostrar» junto a su nombre en el ordenador y, la primera vez, confirma la conexión en el móvil.
-> iPhone y iPad: abre la pestaña iPhone en CCnC; después, en el iPhone, abre el Centro de control, pulsa «Duplicar pantalla» y elige tu ordenador.
+> Android: toca «Compartir pantalla» en el teléfono, haz clic en «Mostrar» junto a su nombre en el PC y, la primera vez, confirma la conexión en el teléfono.
+> iPhone y iPad: abre la pestaña iPhone en CCnC; después, en el iPhone, abre el Centro de control, toca «Duplicar pantalla» y elige tu PC.
 >
 > • Por Wi-Fi y, con Android, también por cable USB compartiendo la conexión por USB.
 > • Pantalla completa con F11.
 > • La conexión está cifrada. Sin cuentas, anuncios ni servidores.
 >
-> Conviene saber: algunas aplicaciones y vídeos protegidos no permiten capturar su imagen o su sonido. No se puede controlar el móvil desde el ordenador. En un móvil Android el sonido también sigue sonando en el teléfono.
+> Conviene saber: algunas aplicaciones y vídeos protegidos no permiten capturar su imagen o su sonido. No se puede controlar el teléfono desde el PC. En un teléfono Android, el sonido también sigue sonando en el propio teléfono.
 >
 > CCnC es de código abierto (GPL-3.0) y utiliza Qt, FFmpeg, UxPlay y GStreamer. Android es una marca comercial de Google LLC. iPhone y iPad son marcas comerciales de Apple Inc. CCnC no está afiliado a Google ni a Apple.
 

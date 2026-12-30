@@ -1,4 +1,4 @@
-"""Подключение к телефону, декодирование H.264 и воспроизведение звука."""
+"""Connects to the phone, decodes H.264 and plays sound."""
 import collections
 import queue
 import secrets
@@ -13,21 +13,22 @@ from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtGui import QImage
 
 from . import protocol as P
+from .i18n import tr
 
 try:
     import sounddevice as sd
-except Exception:  # нет PortAudio — работаем без звука
+except Exception:  # no PortAudio: work without sound
     sd = None
 
 AV_CODEC_FLAG_LOW_DELAY = 1 << 19
-MAX_BACKLOG = 60       # кадров в очереди, после которых перескакиваем к свежему ключевому
-MAX_FRAME_GAP = 0.1    # если декодер отстал, показываем хотя бы один кадр за это время, с
+MAX_BACKLOG = 60       # frames in the queue after which we jump to a recent keyframe
+MAX_FRAME_GAP = 0.1    # if the decoder falls behind, show at least one frame in this time, s
 HANDSHAKE_TIMEOUT = 10  # the phone creates its certificate on the first connection, s
-APPROVAL_TIMEOUT = 75  # телефон ждёт ответа 60 с, затем сам закрывает соединение
+APPROVAL_TIMEOUT = 75  # the phone waits 60 s for an answer, then closes the connection itself
 
 
 def pc_key() -> bytes:
-    """Случайный ключ этого ПК; создаётся один раз и хранится в настройках."""
+    """Random key of this PC; created once and kept in the settings."""
     settings = QSettings("CCnC", "CCnC")
     try:
         key = bytes.fromhex(settings.value("pc_key", ""))
@@ -40,14 +41,14 @@ def pc_key() -> bytes:
 
 
 class AudioPlayer:
-    """Небольшой джиттер-буфер поверх sounddevice с ограничением задержки."""
+    """A small jitter buffer on top of sounddevice with a latency cap."""
 
     def __init__(self, sample_rate: int = P.AUDIO_SAMPLE_RATE, channels: int = P.AUDIO_CHANNELS):
         self.sample_rate = sample_rate
         self.channels = channels
         bps = sample_rate * channels * 2
-        self.START_BYTES = bps * 40 // 1000     # начинаем играть, накопив 40 мс
-        self.MAX_BYTES = bps * 250 // 1000      # больше 250 мс — отстаём, срезаем
+        self.START_BYTES = bps * 40 // 1000     # start playing once 40 ms are buffered
+        self.MAX_BYTES = bps * 250 // 1000      # over 250 ms means we lag behind: cut it
         self.TRIM_TO_BYTES = bps * 60 // 1000
         self._buf = bytearray()
         self._lock = threading.Lock()
@@ -63,7 +64,7 @@ class AudioPlayer:
 
     def start(self):
         if sd is None:
-            self.error = "звук недоступен (нет PortAudio)"
+            self.error = tr("sound_unavailable", reason="PortAudio")
             return
         try:
             self._stream = sd.RawOutputStream(
@@ -75,8 +76,8 @@ class AudioPlayer:
                 callback=self._callback,
             )
             self._stream.start()
-        except Exception as e:  # нет устройства вывода и т.п.
-            self.error = f"звук недоступен: {e}"
+        except Exception as e:  # no output device and the like
+            self.error = tr("sound_unavailable", reason=e)
             self._stream = None
 
     def stop(self):
@@ -111,7 +112,7 @@ class AudioPlayer:
                 del self._buf[:need]
             else:
                 if self._playing and len(self._buf) < need:
-                    self._playing = False  # буфер опустел — снова копим
+                    self._playing = False  # the buffer ran dry: fill it up again
                 chunk = None
         if chunk is None or self.muted or self.volume <= 0:
             outdata[:] = b"\x00" * need
@@ -123,10 +124,10 @@ class AudioPlayer:
 
 
 class StreamClient(QObject):
-    """Подключается к телефону и выдаёт кадры через сигнал frame_ready."""
+    """Connects to the phone and emits frames through the frame_ready signal."""
 
-    awaiting_approval = Signal()       # телефон спрашивает «Разрешить этому ПК?»
-    connected = Signal(str, bool)      # имя телефона, есть ли звук
+    awaiting_approval = Signal()       # the phone is asking "Allow this PC?"
+    connected = Signal(str, bool)      # phone name, whether there is sound
     frame_ready = Signal(QImage)
     stats = Signal(str)
     failed = Signal(str)
@@ -143,9 +144,9 @@ class StreamClient(QObject):
         self._video_q: "queue.Queue[tuple[int, bytes] | None]" = queue.Queue()
         self._threads: list[threading.Thread] = []
         self._frames = 0
-        self.end_reason = 0  # почему телефон закончил трансляцию (P.END_*), 0 — не сообщил
+        self.end_reason = 0  # why the phone ended the cast (P.END_*), 0 if it did not say
 
-    # --- управление ---
+    # --- control ---
     def start(self):
         t = threading.Thread(target=self._net_loop, name="ccnc-net", daemon=True)
         d = threading.Thread(target=self._decode_loop, name="ccnc-decode", daemon=True)
@@ -165,7 +166,7 @@ class StreamClient(QObject):
         self._video_q.put(None)
         self.audio.stop()
 
-    # --- сеть ---
+    # --- network ---
     def _net_loop(self):
         try:
             sock = socket.create_connection((self.host, self.port), timeout=5)
@@ -176,7 +177,7 @@ class StreamClient(QObject):
             try:
                 sock.do_handshake()
             except (ssl.SSLError, ConnectionError):  # versions before 1.0.0 do not speak TLS
-                raise P.ProtocolError("На телефоне старая версия CCnC. Обновите приложение.")
+                raise P.ProtocolError(tr("err_version"))
             key = P.peer_key(pc_key(), sock.getpeercert(binary_form=True))
             sock.sendall(P.build_hello(self.pc_name, key))
             sock.settimeout(1)
@@ -189,8 +190,7 @@ class StreamClient(QObject):
                 sock.settimeout(APPROVAL_TIMEOUT)
                 name, flags = P.read_hello(sock, start)
             except (socket.timeout, ConnectionError):
-                raise ConnectionError("Телефон не принял подключение: в нём не нажали «Разрешить» "
-                                      "или он уже показывает экран другому компьютеру.")
+                raise ConnectionError(tr("err_rejected"))
             sock.settimeout(None)
             has_audio = bool(flags & P.FLAG_AUDIO)
             if has_audio:
@@ -213,23 +213,22 @@ class StreamClient(QObject):
                     dt = now - last_stats
                     fps = self._frames / dt
                     self._frames = 0
-                    self.stats.emit(f"{fps:.0f} к/с · {received * 8 / dt / 1e6:.1f} Мбит/с")
+                    self.stats.emit(tr("stats", fps=fps, mbps=received * 8 / dt / 1e6))
                     received = 0
                     last_stats = now
         except Exception as e:
             if not self._stop.is_set():
                 if isinstance(e, P.ProtocolError) or (isinstance(e, ConnectionError) and e.errno is None):
-                    msg = str(e)  # наши собственные понятные сообщения
+                    msg = str(e)  # our own readable messages
                 else:
-                    msg = ("Телефон не отвечает. Проверьте, что на нём нажата кнопка «Начать трансляцию» "
-                           "и он в одной сети с компьютером.")
+                    msg = tr("err_no_answer")
                 self.failed.emit(msg)
         finally:
             self._video_q.put(None)
             if not self._stop.is_set():
                 self.disconnected.emit()
 
-    # --- декодирование ---
+    # --- decoding ---
     def _decode_loop(self):
         ctx = av.CodecContext.create("h264", "r")
         try:
@@ -237,14 +236,14 @@ class StreamClient(QObject):
         except Exception:
             pass
         try:
-            ctx.thread_type = "SLICE"  # без задержки на кадр, как при FRAME-потоках
+            ctx.thread_type = "SLICE"  # no one-frame delay, unlike FRAME threads
         except Exception:
             pass
         config = b""
         started = False
-        waiting = None    # последний декодированный, но ещё не показанный кадр
+        waiting = None    # last decoded frame that has not been shown yet
         last_shown = 0.0
-        backlog = collections.deque()  # взятое из очереди, но ещё не декодированное
+        backlog = collections.deque()  # taken from the queue but not decoded yet
         while not self._stop.is_set():
             if not backlog:
                 backlog.append(self._video_q.get())
@@ -260,14 +259,14 @@ class StreamClient(QObject):
                 started = True
                 if ptype == P.TYPE_VIDEO_KEYFRAME:
                     data = config + data
-                # Кадры нельзя выбрасывать в ожидании ключевого: с неподвижного экрана телефон
-                # новых не шлёт, и картинка зависла бы. Поэтому декодируем всё, и после ошибки тоже.
+                # Never drop frames while waiting for a keyframe: a still phone screen sends
+                # no new ones, and the picture would freeze. So decode everything, even after an error.
                 try:
                     for frame in ctx.decode(av.Packet(data)):
                         waiting = frame
                 except av.error.FFmpegError:
                     pass
-            # Отстали — пропускаем только показ: он дороже декодирования. Последний кадр покажем всегда.
+            # Behind schedule: skip only the display, it costs more than decoding. The last frame is always shown.
             more = backlog or not self._video_q.empty()
             behind = more and time.monotonic() - last_shown < MAX_FRAME_GAP
             if waiting is None or behind:
@@ -280,7 +279,7 @@ class StreamClient(QObject):
                 self.frame_ready.emit(img)
 
     def _skip_to_keyframe(self, backlog: collections.deque):
-        """Не успеваем даже декодировать: перейти к последнему ключевому кадру, если он уже пришёл."""
+        """Even decoding cannot keep up: jump to the latest keyframe if it has already arrived."""
         while True:
             try:
                 backlog.append(self._video_q.get_nowait())
@@ -301,4 +300,4 @@ class StreamClient(QObject):
             return None
         h, w, _ = rgb.shape
         img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format.Format_RGB888)
-        return img.copy()  # отвязываем от буфера numpy
+        return img.copy()  # detach from the numpy buffer

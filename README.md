@@ -15,7 +15,7 @@ No USB debugging, no ADB, no drivers: just two ordinary apps.
 1. Get the files from [**Releases**](https://github.com/vokstaY/CCnC/releases/latest). Install `CCnC.apk` on the phone.
    On the PC, unpack the whole `CCnC-windows.zip` and run `CCnC.exe`.
    Keep the `_internal` and `uxplay` folders next to `CCnC.exe`: the app won't start without the first one, and AirPlay won't work without the second.
-2. On the phone, tap **Start casting** and allow screen recording.
+2. On the phone, tap **Start sharing** and allow screen recording.
 3. The phone shows up on the PC by itself: click **Show**. The first time, confirm the PC on the phone by tapping **Allow**.
 
 **Over a cable:** connect the phone with a USB cable and turn on
@@ -43,7 +43,7 @@ Keys in the viewer window: `F11` or a double click for full screen, `Esc` to lea
 - Android **10 or later** (earlier versions can't capture the phone's sound).
 - Some apps don't allow their sound to be captured (some streaming services, calls), so you won't hear them.
 - Since Android 15 QPR1, the system stops the cast whenever the phone is locked, and there is no way around it.
-  CCnC keeps the screen on while casting; after a lock you have to start again.
+  CCnC keeps the screen on while sharing; after a lock you have to start again.
 - Sound keeps playing on the phone too. Turn the phone's volume down if it bothers you.
 - You can't control the phone from the PC: Android doesn't allow it without ADB.
 - AirPlay: sound and picture are not synchronized with each other (the same goes for Android), which keeps the delay low.

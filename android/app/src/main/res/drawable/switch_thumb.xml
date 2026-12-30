@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Прозрачная обводка 4dp даёт кружок 24dp внутри дорожки 32dp. -->
+<!-- A transparent 4dp stroke leaves a 24dp circle inside the 32dp track. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_checked="true">
         <shape android:shape="oval"><solid android:color="@color/on_teal" /><stroke android:width="4dp" android:color="@color/teal" /><size android:width="32dp" android:height="32dp" /></shape>

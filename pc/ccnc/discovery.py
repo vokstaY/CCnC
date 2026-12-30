@@ -1,4 +1,4 @@
-"""Поиск телефонов с CCnC в локальной сети (Wi-Fi или USB-модем) по UDP-широковещанию."""
+"""Finds phones running CCnC on the local network (Wi-Fi or USB tethering) by UDP broadcast."""
 import ipaddress
 import socket
 import time
@@ -8,7 +8,7 @@ from .protocol import DISCOVERY_PORT
 
 try:
     import psutil
-except ImportError:  # psutil необязателен
+except ImportError:  # psutil is optional
     psutil = None
 
 
@@ -43,7 +43,7 @@ def _broadcast_addresses() -> set[str]:
 
 
 def discover(timeout: float = 1.0, extra_hosts: tuple[str, ...] = ()) -> list[Device]:
-    """Отправляет запрос во все сети и собирает ответы за timeout секунд."""
+    """Sends a request to all networks and collects answers for timeout seconds."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     sock.settimeout(0.2)

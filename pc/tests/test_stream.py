@@ -1,4 +1,4 @@
-"""Сквозная проверка ПК-клиента на имитации телефона (tools/fake_phone.py)."""
+"""End-to-end test of the PC client against a simulated phone (tools/fake_phone.py)."""
 import os
 import socket
 import subprocess
@@ -15,11 +15,12 @@ from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
 
 from ccnc import protocol as P  # noqa: E402
 from ccnc.discovery import discover  # noqa: E402
+from ccnc.i18n import tr  # noqa: E402
 from ccnc.stream import StreamClient, pc_key  # noqa: E402
 
 
 def run_client(seconds: float, on_frame=None, **fake_env) -> dict:
-    """Подключается к имитации телефона с заданным поведением и собирает сигналы."""
+    """Connects to a simulated phone with the given behaviour and collects the signals."""
     env = {**os.environ, **fake_env}
     fake = subprocess.Popen([sys.executable, str(ROOT / "tools" / "fake_phone.py")], env=env)
     try:
@@ -43,20 +44,20 @@ def run_client(seconds: float, on_frame=None, **fake_env) -> dict:
 
 
 def test_approval():
-    # 6 с больше прежнего таймаута в 5 с: человеку нужно время нажать «Разрешить»
+    # 6 s is longer than the old 5 s timeout: a person needs time to tap Allow
     got = run_client(8, CCNC_FAKE_DELAY="6")
-    assert got == {"waiting": 1, "name": "Тестовый телефон", "error": None}, got
+    assert got == {"waiting": 1, "name": "Test phone", "error": None}, got
     got = run_client(4, CCNC_FAKE_DELAY="2", CCNC_FAKE_REJECT="1")
-    assert got["waiting"] == 1 and got["name"] is None and "Разрешить" in got["error"], got
+    assert got["waiting"] == 1 and got["name"] is None and got["error"] == tr("err_rejected"), got
 
 
 def test_last_frame_after_burst():
-    """Кадры пришли разом, и экран замер: на ПК должен остаться последний кадр, а не первый."""
+    """Frames arrived at once and the screen froze: the PC must end up on the last frame, not the first."""
     last = {}
     run_client(4, on_frame=lambda img: last.update(img=img), CCNC_FAKE_BURST="1")
     img = last["img"]
     top = next(y for y in range(img.height()) if img.pixelColor(270, y).blue() > 150)
-    assert abs(top - 89 * 8) <= 2, f"картинка зависла: полоса на {top}, а не на {89 * 8}"
+    assert abs(top - 89 * 8) <= 2, f"the picture froze: the stripe is at {top}, not at {89 * 8}"
 
 
 def test_pc_key_is_stable():
@@ -85,7 +86,7 @@ def test_connection_is_encrypted():
     client.stop()
     srv.close()
     assert seen[0] == 0x16 and b"SecretPcName" not in seen and P.MAGIC not in seen, bytes(seen)
-    assert len(errors) == 1 and "старая версия" in errors[0], errors
+    assert len(errors) == 1 and errors[0] == tr("err_version"), errors
 
 
 def test_key_differs_for_every_phone():
@@ -112,7 +113,7 @@ def test_end_to_end():
         client.stop()
 
         assert got["error"] is None, got["error"]
-        assert got["name"] == "Тестовый телефон"
+        assert got["name"] == "Test phone"
         assert got["frames"] > 30, got
         assert got["size"] == (540, 960)
     finally:

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="idle_title">Покажите экран на\u00A0компьютере</string>
+    <string name="idle_text">По Wi-Fi или кабелю, вместе со звуком.</string>
+    <string name="no_permission">Чтобы показать экран, нажмите «Начать» и в окне Android.</string>
+    <string name="audio">Передавать звук</string>
+    <string name="quality">Картинка</string>
+    <string name="quality_sharp">Чётче</string>
+    <string name="quality_smooth">Плавнее</string>
+    <string name="start">Начать трансляцию</string>
+
+    <string name="waiting_title">Теперь откройте CCnC на\u00A0компьютере</string>
+    <string name="waiting_text">Выберите там <b>^1</b> и нажмите «Показать».</string>
+    <string name="help_link"><u>Компьютер не видит телефон?</u></string>
+    <string name="help_text"><b>По Wi-Fi.</b> Подключите телефон и компьютер к одной сети. Гостевая сеть обычно не подходит.\n\n<b>По кабелю.</b> Включите в настройках телефона «USB-модем».\n\n<b>По адресу.</b> На компьютере нажмите «Телефон не появляется?» и введите:\n<b>^1</b></string>
+    <string name="forget_link"><u>Забыть разрешённые компьютеры</u></string>
+    <string name="no_network">телефон не подключён к сети</string>
+    <string name="cancel">Отменить</string>
+
+    <string name="confirm_title">Разрешить этому компьютеру?</string>
+    <string name="confirm_text"><b>^1</b> хочет видеть ваш экран. Разрешайте, только если это ваш компьютер или вы знаете, чей он. В следующий раз CCnC о нём не спросит.</string>
+    <string name="allow">Разрешить</string>
+    <string name="deny">Не разрешать</string>
+
+    <string name="live_title">Ваш экран на\u00A0компьютере</string>
+    <string name="live_text">Там видно всё, что вы открываете, и уведомления тоже.</string>
+    <string name="live_audio">Звук играет и на телефоне. Если мешает, убавьте громкость здесь.</string>
+    <string name="live_lock">Экран не погаснет сам. Не блокируйте телефон, иначе Android остановит показ.</string>
+    <string name="finish">Закончить</string>
+
+    <string name="locked_title">Показ остановлен</string>
+    <string name="locked_text">Телефон заблокировался, а Android в этот момент останавливает показ экрана. Начните трансляцию снова.</string>
+    <string name="locked_notice">Телефон заблокировался. Нажмите, чтобы начать снова.</string>
+
+    <string name="error_title">Не получилось начать трансляцию</string>
+    <string name="retry">Попробовать снова</string>
+
+    <string name="waiting_notice">Ждём компьютер. Откройте на нём CCnC.</string>
+    <string name="confirm_notice">Компьютер «%1$s» хочет видеть ваш экран</string>
+    <string name="live_notice">Ваш экран видно на компьютере «%1$s»</string>
+    <string name="question_title">Разрешить этому ПК?</string>
+    <string name="question_text">«%1$s» (%2$s) увидит экран телефона</string>
+    <string name="channel_stream">Трансляция</string>
+    <string name="channel_requests">Запросы на подключение</string>
+    <string name="unknown_pc">ПК</string>
+
+    <string name="error_permission">Android не дал разрешение на показ экрана. Попробуйте ещё раз.</string>
+    <string name="error_start">Попробуйте ещё раз. Если не поможет, перезапустите CCnC.</string>
+    <string name="error_network">Нет связи с сетью. Проверьте Wi-Fi или кабель и попробуйте ещё раз.</string>
+    <string name="error_encoder">Телефон не смог подготовить картинку. Выберите «Плавнее» и попробуйте ещё раз.</string>
+</resources>

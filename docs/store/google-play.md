@@ -17,7 +17,7 @@ Limits: 30 characters for the name, 80 for the short description.
 >
 > How to start:
 > 1. Open CCnC on your Windows PC.
-> 2. On your phone, tap "Start casting" and allow screen sharing.
+> 2. On your phone, tap "Start sharing" and allow screen sharing.
 > 3. Choose your phone in the list on the PC and confirm the PC on your phone.
 >
 > • Works over Wi-Fi or a USB cable with USB tethering.
@@ -30,26 +30,26 @@ Limits: 30 characters for the name, 80 for the short description.
 
 ## Español
 
-**Name:** CCnC: pantalla móvil en el PC
+**Name:** CCnC: tu teléfono en el PC
 
-**Short description:** La pantalla y el sonido del móvil en tu PC. Por Wi-Fi o cable.
+**Short description:** La pantalla y el sonido del teléfono en tu PC. Por Wi-Fi o cable.
 
 **Full description:**
 
-> CCnC muestra la pantalla del móvil en el ordenador, con sonido. Mira fotos y vídeos en una pantalla grande o enseña una aplicación o un juego.
+> CCnC muestra la pantalla del teléfono en el PC, con sonido. Mira fotos y vídeos en una pantalla grande o enseña una aplicación o un juego.
 >
 > Cómo empezar:
-> 1. Abre CCnC en tu ordenador con Windows.
-> 2. En el móvil, pulsa «Empezar a transmitir» y permite compartir la pantalla.
-> 3. Elige el móvil en la lista del ordenador y confirma el ordenador en el móvil.
+> 1. Abre CCnC en tu PC con Windows.
+> 2. En el teléfono, toca «Compartir pantalla» y permite compartir la pantalla.
+> 3. Elige el teléfono en la lista del PC y confirma el PC en el teléfono.
 >
 > • Funciona por Wi-Fi o por cable USB, compartiendo la conexión por USB.
 > • No hace falta activar la depuración USB.
-> • Sin cuentas, anuncios ni servidores: la imagen va directamente a tu ordenador.
+> • Sin cuentas, anuncios ni servidores: la imagen va directamente a tu PC.
 >
 > Necesitas el programa gratuito CCnC para Windows: https://github.com/vokstaY/CCnC/releases
 >
-> Conviene saber: algunas aplicaciones no permiten capturar su pantalla o su sonido. No se puede controlar el móvil desde el ordenador. La conexión entre el móvil y el ordenador está cifrada.
+> Conviene saber: algunas aplicaciones no permiten capturar su pantalla o su sonido. No se puede controlar el teléfono desde el PC. La conexión entre el teléfono y el PC está cifrada.
 
 ## Русский
 
@@ -81,7 +81,7 @@ A 512×512 icon, a 1024×500 feature graphic and at least two phone screenshots.
 ## Foreground service declaration (App content)
 
 - **Type:** Media projection. **Use case:** streaming or recording with MediaProjection API.
-- **Description:** The user taps "Start casting" and accepts the system screen capture prompt. The app then streams the phone screen and app audio to the user's own Windows PC on the local network until the user stops it.
+- **Description:** The user taps "Start sharing" and accepts the system screen capture prompt. The app then streams the phone screen and app audio to the user's own Windows PC on the local network until the user stops it.
 - **If interrupted:** The picture and sound on the PC stop immediately, in the middle of what the user is showing.
 - **Video:** record casting being started on the phone and appearing on the PC, and upload it to YouTube as unlisted.
 

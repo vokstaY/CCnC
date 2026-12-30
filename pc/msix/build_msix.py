@@ -37,12 +37,12 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
   </Dependencies>
   <Resources>
     <Resource Language="en-US" />
-    <Resource Language="es-ES" />
     <Resource Language="ru-RU" />
+    <Resource Language="es-ES" />
   </Resources>
   <Applications>
     <Application Id="CCnC" Executable="CCnC.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="CCnC" Description="Your phone's screen and sound on your PC"
+      <uap:VisualElements DisplayName="CCnC" Description="Your phone's screen and sound on your computer"
                           BackgroundColor="transparent"
                           Square150x150Logo="Assets\\Square150x150Logo.png"
                           Square44x44Logo="Assets\\Square44x44Logo.png" />

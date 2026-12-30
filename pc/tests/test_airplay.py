@@ -1,7 +1,7 @@
-"""Проверка приёмника AirPlay: UxPlay запускается, объявляет себя в сети и останавливается.
+"""AirPlay receiver test: UxPlay starts, announces itself on the network and stops.
 
-Нужен собранный uxplay (переменная CCNC_UXPLAY, папка pc/uxplay или uxplay в PATH).
-Если его нет, тест пропускается, а с CCNC_REQUIRE_UXPLAY=1 падает.
+Needs a built uxplay (the CCNC_UXPLAY variable, the pc/uxplay folder or uxplay in PATH).
+Without it the test is skipped, or fails if CCNC_REQUIRE_UXPLAY=1.
 """
 import os
 import sys
@@ -27,7 +27,7 @@ def wait_for(app, cond, timeout):
 
 
 def browse_mdns(name: str, timeout: float = 6.0) -> bool | None:
-    """True/False — нашёлся ли приёмник через mDNS; None — нет модуля zeroconf."""
+    """True/False: whether the receiver was found over mDNS; None: the zeroconf module is missing."""
     try:
         from zeroconf import ServiceBrowser, Zeroconf
     except ImportError:
@@ -60,8 +60,8 @@ def test_airplay_receiver():
     rx = airplay.AirPlayReceiver()
     if not rx.available:
         if os.environ.get("CCNC_REQUIRE_UXPLAY") == "1":
-            raise AssertionError("uxplay не найден")
-        print("SKIP: uxplay не найден")
+            raise AssertionError("uxplay not found")
+        print("SKIP: uxplay not found")
         return
     print("uxplay:", rx.exe)
     print("command:", rx.command())
@@ -73,9 +73,9 @@ def test_airplay_receiver():
         ok = wait_for(app, lambda: rx.state in (airplay.READY, airplay.ERROR), 40)
         print("states:", states)
         print("log:", "\n".join(rx._log))
-        assert ok and rx.state == airplay.READY, f"не дождались готовности: {states}"
+        assert ok and rx.state == airplay.READY, f"never became ready: {states}"
         mdns = browse_mdns(rx.name)
-        assert mdns is not False, "приёмник не виден через mDNS"
+        assert mdns is not False, "receiver is not visible over mDNS"
         time.sleep(1)
         app.processEvents()
         assert rx.state == airplay.READY, states

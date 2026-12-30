@@ -5,7 +5,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 
-/** Отвечает на UDP-запросы поиска от программы на ПК. */
+/** Answers UDP discovery requests from the PC program. */
 class DiscoveryResponder(
     private val name: String,
     private val isBusy: () -> Boolean,
