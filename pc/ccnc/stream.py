@@ -21,7 +21,8 @@ except Exception:  # no PortAudio: work without sound
     sd = None
 
 AV_CODEC_FLAG_LOW_DELAY = 1 << 19
-MAX_BACKLOG = 60       # frames in the queue after which we jump to a recent keyframe
+MAX_BACKLOG = 120      # frames in the queue after which we jump to a recent keyframe
+LATE = 0.02            # a frame this late is not shown if a newer one is already here, s
 MAX_FRAME_GAP = 0.1    # if the decoder falls behind, show at least one frame in this time, s
 HANDSHAKE_TIMEOUT = 10  # the phone creates its certificate on the first connection, s
 APPROVAL_TIMEOUT = 75  # the phone waits 60 s for an answer, then closes the connection itself
@@ -123,6 +124,50 @@ class AudioPlayer:
         outdata[:] = chunk
 
 
+class Pacer:
+    """Decides when to show each frame, so that uneven delivery over Wi-Fi does not look like stutter.
+
+    A frame is due at its capture time plus the fastest recent trip plus a small delay. The delay follows
+    the network: a few milliseconds when it is steady, up to MAX_DELAY when frames come in bunches.
+    """
+
+    MAX_DELAY = 0.1    # s
+    WINDOW = 4.0       # how long we remember the trips, s
+    MIN_STEP = 0.010   # show every second frame of a 120 Hz screen, but each one at 90 Hz, s
+
+    def __init__(self):
+        self.delay = 0.0
+        self._trips = collections.deque()  # (arrival, arrival - capture)
+        self._lock = threading.Lock()      # the network and decoding threads both use the trips
+        self._last = None                  # capture time of the last frame passed for display
+
+    def arrived(self, now: float, pts: float):
+        trip = now - pts
+        with self._lock:
+            if self._trips and abs(trip - self._trips[-1][1]) > 5:  # another clock: the phone restarted its video
+                self._trips.clear()
+                self._last = None
+            self._trips.append((now, trip))
+            while now - self._trips[0][0] > self.WINDOW:
+                self._trips.popleft()
+
+    def due(self, pts: float) -> float:
+        with self._lock:
+            trips = sorted(t for _, t in self._trips)
+        if not trips:
+            return 0.0
+        late = trips[int(len(trips) * 0.97)] - trips[0]
+        self.delay = min(self.MAX_DELAY, max(late, self.delay - 0.0003))  # up at once, down slowly
+        return pts + trips[0] + self.delay
+
+    def wanted(self, pts: float) -> bool:
+        """False if this frame is too close to the previous one."""
+        if self._last is not None and 0 <= pts - self._last < self.MIN_STEP:
+            return False
+        self._last = pts
+        return True
+
+
 class StreamClient(QObject):
     """Connects to the phone and emits frames through the frame_ready signal."""
 
@@ -141,9 +186,10 @@ class StreamClient(QObject):
         self.audio = AudioPlayer()
         self._sock = None
         self._stop = threading.Event()
-        self._video_q: "queue.Queue[tuple[int, bytes] | None]" = queue.Queue()
+        self._video_q: "queue.Queue[tuple[int, bytes, float] | None]" = queue.Queue()
         self._threads: list[threading.Thread] = []
         self._frames = 0
+        self._pacer = Pacer()
         self.end_reason = 0  # why the phone ended the cast (P.END_*), 0 if it did not say
 
     # --- control ---
@@ -200,12 +246,15 @@ class StreamClient(QObject):
             last_stats = time.monotonic()
             received = 0
             while not self._stop.is_set():
-                ptype, _pts, payload = P.read_packet(sock)
+                ptype, pts, payload = P.read_packet(sock)
                 received += len(payload)
                 if ptype == P.TYPE_AUDIO_PCM:
                     self.audio.feed(payload)
                 elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
-                    self._video_q.put((ptype, payload))
+                    pts /= 1e6
+                    if ptype != P.TYPE_VIDEO_CONFIG:
+                        self._pacer.arrived(time.monotonic(), pts)
+                    self._video_q.put((ptype, payload, pts))
                 elif ptype == P.TYPE_END and payload:
                     self.end_reason = payload[0]
                 now = time.monotonic()
@@ -213,7 +262,8 @@ class StreamClient(QObject):
                     dt = now - last_stats
                     fps = self._frames / dt
                     self._frames = 0
-                    self.stats.emit(tr("stats", fps=fps, mbps=received * 8 / dt / 1e6))
+                    self.stats.emit(tr("stats", fps=fps, mbps=received * 8 / dt / 1e6)
+                                    + tr("stats_delay", ms=self._pacer.delay * 1000))
                     received = 0
                     last_stats = now
         except Exception as e:
@@ -242,41 +292,59 @@ class StreamClient(QObject):
         config = b""
         started = False
         waiting = None    # last decoded frame that has not been shown yet
+        waiting_pts = 0.0
         last_shown = 0.0
         backlog = collections.deque()  # taken from the queue but not decoded yet
         while not self._stop.is_set():
             if not backlog:
-                backlog.append(self._video_q.get())
+                try:  # a frame we have skipped is shown after all if no newer one follows
+                    backlog.append(self._video_q.get(timeout=0.03 if waiting is not None else None))
+                except queue.Empty:
+                    self._show(waiting)
+                    waiting = None
+                    last_shown = time.monotonic()
+                    continue
             if self._video_q.qsize() > MAX_BACKLOG:
                 self._skip_to_keyframe(backlog)
             item = backlog.popleft()
             if item is None:
                 break
-            ptype, data = item
+            ptype, data, pts = item
             if ptype == P.TYPE_VIDEO_CONFIG:
                 config = data
-            elif started or ptype == P.TYPE_VIDEO_KEYFRAME:
-                started = True
-                if ptype == P.TYPE_VIDEO_KEYFRAME:
-                    data = config + data
-                # Never drop frames while waiting for a keyframe: a still phone screen sends
-                # no new ones, and the picture would freeze. So decode everything, even after an error.
-                try:
-                    for frame in ctx.decode(av.Packet(data)):
-                        waiting = frame
-                except av.error.FFmpegError:
-                    pass
-            # Behind schedule: skip only the display, it costs more than decoding. The last frame is always shown.
-            more = backlog or not self._video_q.empty()
-            behind = more and time.monotonic() - last_shown < MAX_FRAME_GAP
-            if waiting is None or behind:
                 continue
-            img = self._to_qimage(waiting)
+            if not started and ptype != P.TYPE_VIDEO_KEYFRAME:
+                continue
+            started = True
+            if ptype == P.TYPE_VIDEO_KEYFRAME:
+                data = config + data
+            # Never drop frames while waiting for a keyframe: a still phone screen sends
+            # no new ones, and the picture would freeze. So decode everything, even after an error.
+            try:
+                for frame in ctx.decode(av.Packet(data)):
+                    waiting, waiting_pts = frame, pts
+            except av.error.FFmpegError:
+                pass
+            if waiting is None:
+                continue
+            wait = self._pacer.due(waiting_pts) - time.monotonic()
+            # Behind schedule: skip only the display, it costs more than decoding.
+            more = backlog or not self._video_q.empty()
+            if more and wait < -LATE and time.monotonic() - last_shown < MAX_FRAME_GAP:
+                continue
+            if not self._pacer.wanted(waiting_pts):
+                continue
+            if wait > 0 and self._stop.wait(wait):
+                break
+            self._show(waiting)
             waiting = None
             last_shown = time.monotonic()
-            if img is not None:
-                self._frames += 1
-                self.frame_ready.emit(img)
+
+    def _show(self, frame):
+        img = self._to_qimage(frame)
+        if img is not None:
+            self._frames += 1
+            self.frame_ready.emit(img)
 
     def _skip_to_keyframe(self, backlog: collections.deque):
         """Even decoding cannot keep up: jump to the latest keyframe if it has already arrived."""

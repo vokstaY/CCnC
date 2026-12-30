@@ -28,6 +28,7 @@ import android.view.Display
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import javax.net.ssl.SSLContext
+import kotlin.math.roundToInt
 
 class StreamService : Service() {
 
@@ -280,7 +281,7 @@ class StreamService : Service() {
         val size = captureSize()
         currentSize = size
         val enc = ScreenEncoder(
-            vd, dpi, bitRate,
+            vd, dpi, refreshRate(), bitRate,
             sink = { type, pts, data, len -> s.send(type, pts, data, len) },
             onSize = { w, h -> s.sendSize(w, h) },
         )
@@ -317,6 +318,12 @@ class StreamService : Service() {
         encoder = null
         session = null
         if (projection != null) setState(State.Waiting(NetUtil.localIpv4Addresses()))
+    }
+
+    /** The highest refresh rate of the screen: the system changes the current one all the time. */
+    private fun refreshRate(): Int {
+        val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        return display.supportedModes.maxOf { it.refreshRate }.roundToInt().coerceIn(60, 120)
     }
 
     /** Picture size: same as the screen, but the long side is at most maxSide; a multiple of 8. */

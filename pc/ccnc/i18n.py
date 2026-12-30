@@ -168,6 +168,7 @@ TEXTS = {
     "sound_unavailable": (
         "Звук недоступен: {reason}", "Sound isn't available: {reason}", "El sonido no está disponible: {reason}"),
     "stats": ("{fps:.0f} к/с · {mbps:.1f} Мбит/с", "{fps:.0f} fps · {mbps:.1f} Mbps", "{fps:.0f} fps · {mbps:.1f} Mbps"),
+    "stats_delay": (" · сглаживание {ms:.0f} мс", " · smoothing {ms:.0f} ms", " · suavizado {ms:.0f} ms"),
 }
 
 

@@ -124,10 +124,13 @@ class ClientSession private constructor(
 
     companion object {
         private const val HELLO_TIMEOUT_MS = 5000
+        private const val SEND_BUFFER_BYTES = 128 * 1024
 
         /** Encrypts a new connection. Throws if the other side does not speak TLS. */
         fun open(raw: Socket, tls: SSLContext, unknownName: String, onClosed: (ClientSession) -> Unit): ClientSession {
             raw.tcpNoDelay = true
+            // About 0.15 s of video. A bigger queue only adds delay and hides a slow network from BitrateControl.
+            raw.sendBufferSize = SEND_BUFFER_BYTES
             raw.soTimeout = HELLO_TIMEOUT_MS
             val socket = tls.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, raw.port, true) as SSLSocket
             socket.useClientMode = false
