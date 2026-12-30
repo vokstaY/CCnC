@@ -18,8 +18,14 @@ git fetch -q --depth 1 origin "$COMMIT"
 git checkout -q FETCH_HEAD
 git apply --ignore-whitespace "$HERE/uxplay-ccnc.patch"
 # свой mDNS внутри UxPlay (по умолчанию с 1.74): Bonjour на ПК не нужен
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+# NO_MARCH_NATIVE: иначе UxPlay собирается под процессор CI-сервера и на ПК со
+# старым процессором падает с 0xC000001D (недопустимая инструкция)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNO_MARCH_NATIVE=ON
 cmake --build build
+# uxplay.exe не должен содержать AVX/AVX-512 (их нет на части процессоров)
+if objdump -d build/uxplay.exe | grep -qE '%[yz]mm[0-9]'; then
+  echo "uxplay.exe содержит AVX-инструкции: проверьте -march"; exit 1
+fi
 
 # --- Минимальный FFmpeg и gst-libav ---
 # gst-libav из MSYS2 тянет полный FFmpeg с десятками кодеков (>100 МБ DLL), а UxPlay

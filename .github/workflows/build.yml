@@ -2,10 +2,15 @@ name: Build
 
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+# Новый коммит в PR отменяет ещё идущую сборку старого; main и теги собираются всегда.
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   android:
@@ -26,6 +31,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../CCnC.apk
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 7  # файлы надолго хранятся в Releases; место под артефакты ограничено
           name: CCnC-android
           path: CCnC.apk
 
@@ -57,7 +63,7 @@ jobs:
           git fetch -q --depth 1 origin "$(cat $GITHUB_WORKSPACE/pc/airplay/UXPLAY_COMMIT)"
           git checkout -q FETCH_HEAD
           git apply $GITHUB_WORKSPACE/pc/airplay/uxplay-ccnc.patch
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNO_MARCH_NATIVE=ON
           cmake --build build
       - name: AirPlay receiver test
         env:
@@ -137,6 +143,7 @@ jobs:
         run: python pc/tests/test_airplay.py
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 7  # файлы надолго хранятся в Releases; место под артефакты ограничено
           name: CCnC-windows
           path: pc/package/CCnC
 

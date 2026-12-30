@@ -150,6 +150,10 @@ class AirPlayStream(QObject):
                 s.close()
             except OSError:
                 pass
+        # дождаться потоков, чтобы они не слали сигналы уже удалённому объекту
+        for t in self._threads:
+            if t is not threading.current_thread():
+                t.join(timeout=2)
 
     # --- приём ---
     def _video_loop(self):
@@ -171,6 +175,8 @@ class AirPlayStream(QObject):
                     depay.broken = False
                     self._q.put(au)
             now = time.monotonic()
+            if self._stop.is_set():
+                break
             if now - last_stats >= 1.0 and self.last_frame_time and now - self.last_frame_time < 2:
                 dt = now - last_stats
                 self.stats.emit(f"{self._frames / dt:.0f} к/с · {self._bytes * 8 / dt / 1e6:.1f} Мбит/с")
@@ -217,7 +223,7 @@ class AirPlayStream(QObject):
                 continue
             for frame in frames:
                 img = StreamClient._to_qimage(frame)
-                if img is not None:
+                if img is not None and not self._stop.is_set():
                     self._frames += 1
                     self.last_frame_time = time.monotonic()
                     self.frame_ready.emit(img)
