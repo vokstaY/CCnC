@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, QPoint, QRect, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QLibraryInfo, QObject, QPoint, QRect, QSettings, Qt, QTimer, QTranslator, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton,
@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
-from . import airplay
+from . import airplay, i18n
 from .discovery import Device, discover
+from .i18n import tr
 from .icon import app_icon
 from .protocol import END_LOCKED, STREAM_PORT
 from .stream import StreamClient
@@ -23,8 +24,6 @@ APP_TITLE = "CCnC"
 HOME_SIZE = (880, 600)
 SCREEN_GAP = 16  # отступ окна показа от краёв экрана
 ANDROID, IPHONE = 0, 1
-LOCKED_TEXT = ("Телефон заблокирован, поэтому Android остановил показ. "
-               "Разблокируйте его и начните трансляцию снова.")
 
 
 def keep_inside(rect: QRect, area: QRect) -> QPoint:
@@ -86,7 +85,7 @@ class VideoView(QWidget):
     def __init__(self):
         super().__init__()
         self._image: QImage | None = None
-        self.message = "Подключение…"
+        self.message = ""
         self.setMinimumSize(200, 200)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
 
@@ -254,13 +253,13 @@ class MainWindow(QMainWindow):
         self.notice.hide()
         self.search_page = text_page(
             self.notice,
-            label("Откройте CCnC\nна телефоне", "h1"),
-            label("Нажмите там <b>«Начать трансляцию»</b>, и телефон сам появится здесь."),
-            label("Телефон и компьютер должны быть в одной сети Wi-Fi или соединены кабелем."),
-            button("Телефон не появляется?", self._show_android_help, "link"),
+            label(tr("search_title"), "h1"),
+            label(tr("search_step")),
+            label(tr("search_network")),
+            button(tr("no_phone"), self._show_android_help, "link"),
         )
 
-        self.found_title = label("Телефон нашёлся", "h1")
+        self.found_title = label(tr("found_one"), "h1")
         self.devices_box = QWidget(objectName="devices")
         self.devices_layout = QVBoxLayout(self.devices_box)
         self.devices_layout.setContentsMargins(0, 0, 0, 0)
@@ -269,91 +268,91 @@ class MainWindow(QMainWindow):
         self.found_page = text_page(
             self.found_title,
             self.devices_scroll,
-            label("Экран и звук откроются в этом окне."),
-            button("Нужен другой телефон?", self._show_android_help, "link"),
+            label(tr("found_text")),
+            button(tr("other_phone"), self._show_android_help, "link"),
         )
 
         self.ip_edit = QLineEdit(self.settings.value("last_ip", ""))
-        self.ip_edit.setPlaceholderText("Например, 192.168.1.23")
-        self.ip_edit.setAccessibleName("Адрес телефона")
+        self.ip_edit.setPlaceholderText(tr("ip_example"))
+        self.ip_edit.setAccessibleName(tr("ip_label"))
         self.ip_edit.returnPressed.connect(self._connect_manual)
         ip_row = QHBoxLayout()
         ip_row.setSpacing(12)
         ip_row.addWidget(self.ip_edit, 1)
-        ip_row.addWidget(button("Подключить", self._connect_manual, "primary"))
+        ip_row.addWidget(button(tr("connect"), self._connect_manual, "primary"))
         self.android_help = text_page(
-            label("Если телефон\nне появляется", "h1"),
-            label("<b>По Wi-Fi.</b> Подключите телефон и компьютер к одной сети. Гостевая сеть обычно не подходит."),
-            label("<b>По кабелю.</b> Подключите телефон и включите в его настройках «USB-модем»."),
-            label("<b>По адресу.</b> На телефоне нажмите «Компьютер не видит телефон?» и введите адрес оттуда:"),
+            label(tr("help_title"), "h1"),
+            label(tr("help_wifi")),
+            label(tr("help_cable")),
+            label(tr("help_address")),
             ip_row,
-            button("Назад", self._refresh_android, "link"),
+            button(tr("back"), self._refresh_android, "link"),
             spacing=12,
         )
 
         self.failed_text = label()
         self.failed_page = text_page(
-            label("Не получилось подключиться", "h1"),
+            label(tr("failed_title"), "h1"),
             self.failed_text,
-            button_row(button("Попробовать снова", self._retry, "primary"), button("Назад", self._refresh_android)),
-            button("Телефон не появляется?", self._show_android_help, "link"),
+            button_row(button(tr("retry"), self._retry, "primary"), button(tr("back"), self._refresh_android)),
+            button(tr("no_phone"), self._show_android_help, "link"),
         )
         for p in (self.search_page, self.found_page, self.android_help, self.failed_page):
             self.android.addWidget(p)
 
     def _build_iphone_pages(self):
         self.iphone_off = text_page(
-            label("Приём с iPhone выключен", "h1"),
-            label("Включите его, и компьютер появится на iPhone в списке «Повтор экрана»."),
-            button_row(button("Включить", self._enable_airplay, "primary")),
+            label(tr("iphone_off_title"), "h1"),
+            label(tr("iphone_off_text")),
+            button_row(button(tr("turn_on"), self._enable_airplay, "primary")),
         )
         self.iphone_starting = text_page(
-            label("Включаем приём с iPhone", "h1"),
-            label("Если Windows спросит про доступ к сети, разрешите его для частных сетей."),
+            label(tr("iphone_starting_title"), "h1"),
+            label(tr("firewall_note")),
         )
         self.iphone_note = label()
         self.iphone_ready = text_page(
-            label("Компьютер ждёт iPhone", "h1"),
-            label("1.  Откройте Пункт управления", "step"),
-            label("2.  Нажмите «Повтор экрана»", "step"),
-            label(f"3.&nbsp; Выберите <b>{html.escape(self.airplay.name)}</b>", "step"),
+            label(tr("iphone_ready_title"), "h1"),
+            label(tr("iphone_step1"), "step"),
+            label(tr("iphone_step2"), "step"),
+            label(tr("iphone_step3", name=html.escape(self.airplay.name)), "step"),
             self.iphone_note,
-            button("Компьютера нет в списке?", self._show_iphone_help, "link"),
+            button(tr("iphone_no_pc"), self._show_iphone_help, "link"),
             spacing=12,
         )
-        self.iphone_connected_title = label("iPhone подключён", "h1")
+        self.iphone_connected_title = label(tr("client_connected", name="iPhone"), "h1")
         self.iphone_connected_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.iphone_connected = text_page(self.iphone_connected_title, label("Ждём картинку…"))
+        self.iphone_connected = text_page(self.iphone_connected_title, label(tr("waiting_picture")))
 
         self.iphone_error_text = label()
-        self.log_btn = button("Скопировать отчёт", self._copy_airplay_log)
+        self.log_btn = button(tr("copy_report"), self._copy_airplay_log)
         self.iphone_error = text_page(
-            label("Не получилось включить приём с iPhone", "h1"),
+            label(tr("iphone_error_title"), "h1"),
             self.iphone_error_text,
-            button_row(button("Попробовать снова", self._enable_airplay, "primary"), self.log_btn),
-            label("Трансляция с Android работает как обычно."),
+            button_row(button(tr("retry"), self._enable_airplay, "primary"), self.log_btn),
+            label(tr("android_works")),
         )
         self.iphone_missing = text_page(
-            label("Приём с iPhone недоступен", "h1"),
-            label("Не хватает части программы. Скачайте CCnC целиком: рядом с CCnC.exe должна лежать папка uxplay."),
-            label("Трансляция с Android работает как обычно."),
+            label(tr("iphone_missing_title"), "h1"),
+            label(tr("iphone_missing_text")),
+            label(tr("android_works")),
         )
 
         self.network_combo = ComboBox()
-        self.network_combo.setAccessibleName("Сеть")
+        self.network_combo.setAccessibleName(tr("network"))
         # длинное имя сети не должно распирать окно
         self.network_combo.setSizeAdjustPolicy(ComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.network_combo.setMinimumContentsLength(16)
         self.network_combo.activated.connect(self._network_changed)
-        self.help_log_btn = button("Скопировать отчёт", self._copy_airplay_log)
+        self.help_log_btn = button(tr("copy_report"), self._copy_airplay_log)
         self.iphone_help = text_page(
-            label("Если компьютера\nнет в списке", "h1"),
-            label("Подключите iPhone и компьютер к одной сети Wi-Fi. В параметрах Windows сеть должна быть «Частной»."),
-            label("Сетей несколько или включён VPN? Выберите ту, к которой подключён iPhone:"),
+            label(tr("iphone_help_title"), "h1"),
+            label(tr("iphone_help_wifi")),
+            label(tr("iphone_help_networks")),
             self.network_combo,
-            button_row(self.help_log_btn, button("Выключить приём", self._disable_airplay)),
-            label(f"Версия {__version__}", "small"),
-            button("Назад", self._refresh_iphone, "link"),
+            button_row(self.help_log_btn, button(tr("iphone_disable"), self._disable_airplay)),
+            label(tr("version", version=__version__), "small"),
+            button(tr("back"), self._refresh_iphone, "link"),
             spacing=12,
         )
         for p in (self.iphone_off, self.iphone_starting, self.iphone_ready, self.iphone_connected,
@@ -405,7 +404,7 @@ class MainWindow(QMainWindow):
         for d in self._devices:
             self.devices_layout.addWidget(self._device_card(d))
         n = len(self._devices)
-        self.found_title.setText("Телефон нашёлся" if n == 1 else "Выберите телефон")
+        self.found_title.setText(tr("found_one") if n == 1 else tr("found_many"))
         self.devices_scroll.setFixedHeight(0 if not n else min(n, 2) * 98 - 10 + (40 if n > 2 else 0))
 
     def _device_card(self, d: Device) -> QWidget:
@@ -422,11 +421,11 @@ class MainWindow(QMainWindow):
         name = ElidedLabel(d.name, "deviceName")
         name.setToolTip(f"{d.name}, {d.host}")
         texts.addWidget(name)
-        texts.addWidget(QLabel("Занят другим компьютером" if d.busy else "Готов к показу", objectName="small"))
+        texts.addWidget(QLabel(tr("device_busy") if d.busy else tr("device_ready"), objectName="small"))
         texts.addStretch(1)
         row.addLayout(texts, 1)
-        show = button("Показать", lambda: self._connect(d.host, d.port), "primary")
-        show.setAccessibleName(f"Показать {d.name}")
+        show = button(tr("show"), lambda: self._connect(d.host, d.port), "primary")
+        show.setAccessibleName(tr("show_name", name=d.name))
         show.setEnabled(not d.busy)
         row.addWidget(show)
         return card
@@ -460,7 +459,7 @@ class MainWindow(QMainWindow):
         for ip, name in nets:
             self.network_combo.addItem(f"{name}, {ip}", ip)
         if saved and saved not in [ip for ip, _ in nets]:
-            self.network_combo.addItem(f"{saved} (сейчас нет)", saved)
+            self.network_combo.addItem(tr("network_gone", ip=saved), saved)
         idx = self.network_combo.findData(saved) if saved else 0
         self.network_combo.setCurrentIndex(max(idx, 0))
         self.airplay.ip = self.network_combo.currentData() or ""
@@ -476,22 +475,21 @@ class MainWindow(QMainWindow):
     def _copy_airplay_log(self):
         for b in (self.log_btn, self.help_log_btn):
             b.setEnabled(False)
-            b.setText("Собираем…")
+            b.setText(tr("collecting"))
         threading.Thread(target=lambda: self.diag_ready.emit(self.airplay.diagnostics()), daemon=True).start()
 
     def _on_diag_ready(self, text: str):
         QApplication.clipboard().setText(text)
         for b in (self.log_btn, self.help_log_btn):
             b.setEnabled(True)
-            b.setText("Отчёт скопирован")
-        QTimer.singleShot(3000, lambda: [b.setText("Скопировать отчёт") for b in (self.log_btn, self.help_log_btn)])
+            b.setText(tr("report_copied"))
+        QTimer.singleShot(3000, lambda: [b.setText(tr("copy_report")) for b in (self.log_btn, self.help_log_btn)])
 
     def _enable_airplay(self):
         first_time = self.settings.value("airplay_enabled") is None
         self.settings.setValue("airplay_enabled", "true")
         self.iphone_note.setText(
-            "Если Windows спросит про доступ к сети, разрешите его для частных сетей." if first_time
-            else "Ставить приложение на iPhone не нужно.")
+            tr("firewall_note" if first_time else "iphone_no_app"))
         self._fill_networks()
         self.airplay.start()
 
@@ -524,18 +522,15 @@ class MainWindow(QMainWindow):
             stream.audio.volume = self.volume.value() / 100
         if state == airplay.CONNECTED:
             self._airplay_client = detail or "iPhone"
-            self.iphone_connected_title.setText(f"{self._airplay_client} подключён")
+            self.iphone_connected_title.setText(tr("client_connected", name=self._airplay_client))
             if self.airplay_view:
                 self.setWindowTitle(self._airplay_client)
         if state == airplay.ERROR:
             # Подробности и журнал uxplay попадают в отчёт, а не на экран.
             self.iphone_error_text.setText(
-                "Эта версия CCnC не подходит процессору компьютера. Установите последнюю версию."
-                if "Процессор не поддерживает" in detail else
-                "Попробуйте ещё раз. Если не поможет, скопируйте отчёт и пришлите его нам: "
-                "по нему видно, что сломалось.")
+                tr("iphone_error_cpu" if airplay.CPU_UNSUPPORTED in detail else "iphone_error_text"))
         if not self.iphone_note.text():
-            self.iphone_note.setText("Ставить приложение на iPhone не нужно.")
+            self.iphone_note.setText(tr("iphone_no_app"))
         # Справку не закрываем, пока человек её читает (смена сети перезапускает приём).
         if self.iphone.currentWidget() is not self.iphone_help or state in (airplay.CONNECTED, airplay.ERROR):
             self._refresh_iphone()
@@ -556,20 +551,20 @@ class MainWindow(QMainWindow):
         bar = QHBoxLayout(self.toolbar)
         bar.setContentsMargins(14, 8, 10, 8)
         bar.setSpacing(6)
-        self.disconnect_btn = button("Закончить", self._disconnect_clicked)
+        self.disconnect_btn = button(tr("finish"), self._disconnect_clicked)
         self.info_label = QLabel("", objectName="stats")
         self.info_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.info_label.hide()
-        self.mute_btn = IconButton("sound", "Выключить звук")
+        self.mute_btn = IconButton("sound", tr("mute"))
         self.mute_btn.clicked.connect(self._toggle_mute)
         self.volume = QSlider(Qt.Orientation.Horizontal)
-        self.volume.setAccessibleName("Громкость")
+        self.volume.setAccessibleName(tr("volume"))
         self.volume.setRange(0, 100)
         self.volume.setValue(int(self.settings.value("volume", 100)))
         self.volume.setMinimumWidth(60)
         self.volume.setMaximumWidth(120)
         self.volume.valueChanged.connect(self._volume_changed)
-        self.fullscreen_btn = IconButton("full", "Во весь экран")
+        self.fullscreen_btn = IconButton("full", tr("fullscreen"))
         self.fullscreen_btn.clicked.connect(self.toggle_fullscreen)
 
         bar.addWidget(self.disconnect_btn)
@@ -588,7 +583,7 @@ class MainWindow(QMainWindow):
             self._sync_mute_button()
         else:
             self.mute_btn.set_icon("muted")
-            self.mute_btn.set_name(reason or "Звук выключен на телефоне")
+            self.mute_btn.set_name(reason or tr("sound_off_on_phone"))
 
     # ---------- iPhone (AirPlay) в окне просмотра ----------
     def _on_airplay_frame(self, img: QImage):
@@ -646,7 +641,7 @@ class MainWindow(QMainWindow):
         self.disconnect_phone(show_page=False)
         self.settings.setValue("last_ip", host)
         self.ip_edit.setText(host)
-        self.video.clear("Подключаемся к телефону…")
+        self.video.clear(tr("connecting"))
         self._last_target = (host, port)
         self.info_label.setText("")
         self._enter_viewer()
@@ -654,7 +649,7 @@ class MainWindow(QMainWindow):
 
         c = StreamClient(host, port)
         c.audio.volume = self.volume.value() / 100
-        c.awaiting_approval.connect(lambda: self.video.clear("Нажмите «Разрешить» на телефоне"))
+        c.awaiting_approval.connect(lambda: self.video.clear(tr("tap_allow")))
         c.connected.connect(self._on_connected)
         c.frame_ready.connect(self._on_frame)
         c.stats.connect(self._on_stats)
@@ -680,7 +675,7 @@ class MainWindow(QMainWindow):
 
     def _on_connected(self, name: str, has_audio: bool):
         self.setWindowTitle(name)
-        self.video.clear(f"{name} подключён. Ждём картинку…")
+        self.video.clear(tr("client_connected", name=name) + ". " + tr("waiting_picture"))
         reason = self.client.audio.error if self.client else None
         self._set_sound_available(has_audio, reason or "")
 
@@ -770,7 +765,7 @@ class MainWindow(QMainWindow):
 
     def _show_ended(self, locked: bool = False):
         self._devices = []  # телефон мог закончить трансляцию: ищем заново
-        self.notice.setText(LOCKED_TEXT if locked else "Трансляция закончилась.")
+        self.notice.setText(tr("ended_locked" if locked else "ended"))
         self.notice.show()
         self._refresh_android()
         if not locked:  # как продолжить после блокировки, должно быть видно, пока телефон не вернётся
@@ -787,7 +782,7 @@ class MainWindow(QMainWindow):
         audio = self._audio()
         muted = bool(audio and audio.muted) or self.volume.value() == 0
         self.mute_btn.set_icon("muted" if muted else "sound")
-        self.mute_btn.set_name("Включить звук" if muted else "Выключить звук")
+        self.mute_btn.set_name(tr("unmute") if muted else tr("mute"))
 
     def _volume_changed(self, value: int):
         self.settings.setValue("volume", value)
@@ -831,6 +826,9 @@ def main():
     app.setApplicationName("CCnC")
     app.setWindowIcon(app_icon())
     load_fonts()
+    qt_texts = QTranslator(app)  # Qt's own texts: the right-click menu of the address field
+    if qt_texts.load(f"qtbase_{i18n.language}", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(qt_texts)
     w = MainWindow()
     w.show()
     sys.exit(app.exec())

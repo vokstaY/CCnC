@@ -28,6 +28,9 @@ EXE_NAME = "uxplay.exe" if IS_WINDOWS else "uxplay"
 # Состояния приёмника
 OFF, STARTING, READY, CONNECTED, ERROR = "off", "starting", "ready", "connected", "error"
 
+# The report and error details are in English for everyone: they are read by the developers.
+CPU_UNSUPPORTED = "CPU does not support"
+
 _RE_READY = re.compile(r"Initialized server socket")
 _RE_CLIENT = re.compile(r"connection request from (.+?) \((.*?)\)")
 _RE_CLOSED = re.compile(r"Connection closed on socket")
@@ -61,9 +64,9 @@ def receiver_name() -> str:
 
 _BAD_IFACE = ("vpn", "radmin", "hamachi", "zerotier", "tailscale", "wireguard", "wintun", "openvpn",
               "tap", "tun", "vgate", "vethernet", "hyper-v", "virtualbox", "vmware", "vmnet", "wsl",
-              "docker", "loopback", "npcap", "bluetooth", "local area connection*",
-              "подключение по локальной сети*")
-_GOOD_IFACE = ("wi-fi", "wifi", "wlan", "wireless", "беспровод", "ethernet", "eth", "en")
+              "docker", "loopback", "npcap", "bluetooth",
+              "*")  # Wi-Fi Direct: "Local Area Connection* 1" in every Windows language
+_GOOD_IFACE = ("wi-fi", "wifi", "wlan", "wireless", "беспровод", "inalámbric", "ethernet", "eth", "en")
 
 
 def _iface_score(name: str, ip: str) -> int:
@@ -73,7 +76,7 @@ def _iface_score(name: str, ip: str) -> int:
         score -= 100
     if ipaddress.ip_address(ip).is_private:
         score += 10
-    if any(low.startswith(g) or g in low for g in _GOOD_IFACE[:5]) or low.startswith(_GOOD_IFACE[5:]):
+    if any(low.startswith(g) or g in low for g in _GOOD_IFACE[:-3]) or low.startswith(_GOOD_IFACE[-3:]):
         score += 5
     return score
 
@@ -178,7 +181,7 @@ class AirPlayReceiver(QObject):
         if self._proc is not None:
             return
         if not self.available:
-            self._set(ERROR, "Модуль AirPlay (uxplay) не найден.")
+            self._set(ERROR, "The AirPlay module (uxplay) was not found.")
             return
         _kill_stale(self.exe)
         self._log.clear()
@@ -189,7 +192,7 @@ class AirPlayReceiver(QObject):
         try:
             self.stream = AirPlayStream()
         except OSError as e:
-            self._set(ERROR, f"Не удалось открыть порты для видео: {e}")
+            self._set(ERROR, f"Could not open video ports: {e}")
             return
         kwargs = {}
         if IS_WINDOWS:
@@ -207,7 +210,7 @@ class AirPlayReceiver(QObject):
         except OSError as e:
             self.stream.stop()
             self.stream = None
-            self._set(ERROR, f"Не удалось запустить AirPlay: {e}")
+            self._set(ERROR, f"Could not start AirPlay: {e}")
             return
         self.stream.start()
         self._proc = proc
@@ -265,8 +268,8 @@ class AirPlayReceiver(QObject):
             tail = "\n".join(list(self._log)[-6:])
             hint = ""
             if code in (3221225501, -1073741795):  # 0xC000001D: недопустимая инструкция
-                hint = "\nПроцессор не поддерживает инструкции, под которые собран модуль AirPlay. Обновите CCnC."
-            self._set(ERROR, f"AirPlay остановился (код {code}).{hint}\n{tail}".strip())
+                hint = f"\n{CPU_UNSUPPORTED} the instructions the AirPlay module was built for."
+            self._set(ERROR, f"AirPlay stopped (code {code}).{hint}\n{tail}".strip())
 
     def _set(self, state: str, detail: str):
         self.state = state
@@ -277,25 +280,25 @@ class AirPlayReceiver(QObject):
         from . import __version__
         lines = [
             f"CCnC {__version__} · {platform.platform()}",
-            f"Имя приёмника: {self.name}",
-            f"uxplay: {self.exe or 'не найден'}",
-            f"Состояние: {self.state} · выбранная сеть: {self.ip or 'авто'} · объявлен IP: {self.announced_ip or '?'}",
+            f"Receiver name: {self.name}",
+            f"uxplay: {self.exe or 'not found'}",
+            f"State: {self.state} · chosen network: {self.ip or 'auto'} · announced IP: {self.announced_ip or '?'}",
             "",
-            "Сети (лучшая сверху):",
+            "Networks (best first):",
         ]
-        lines += [f"  {ip:15}  {name}  (оценка {_iface_score(name, ip)})" for ip, name in lan_interfaces()]
+        lines += [f"  {ip:15}  {name}  (score {_iface_score(name, ip)})" for ip, name in lan_interfaces()]
         proc = self._proc
         if proc is not None:
             try:
                 import psutil
                 conns = psutil.Process(proc.pid).net_connections(kind="inet")
                 ports = sorted({f"{c.type.name[5:]} {c.laddr.port}" for c in conns if c.laddr})
-                lines += ["", "Порты uxplay: " + (", ".join(ports) or "нет")]
+                lines += ["", "uxplay ports: " + (", ".join(ports) or "none")]
             except Exception as e:
-                lines += ["", f"Порты uxplay: не удалось узнать ({e})"]
+                lines += ["", f"uxplay ports: unknown ({e})"]
         if IS_WINDOWS:
             lines += ["", _windows_network_report(self.exe)]
-        lines += ["", "Журнал uxplay:"] + list(self._log)
+        lines += ["", "uxplay log:"] + list(self._log)
         return "\n".join(lines)
 
 
@@ -303,11 +306,11 @@ def _windows_network_report(exe: Path | None) -> str:
     """Профили сетей Windows и правила брандмауэра для uxplay.exe (только чтение)."""
     ps = (
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
-        "Get-NetConnectionProfile | ForEach-Object { 'Профиль: ' + $_.InterfaceAlias + ' = ' + $_.NetworkCategory };"
+        "Get-NetConnectionProfile | ForEach-Object { 'Profile: ' + $_.InterfaceAlias + ' = ' + $_.NetworkCategory };"
         "Get-NetFirewallApplicationFilter | Where-Object Program -like '*uxplay*' | ForEach-Object {"
         " $r = $_ | Get-NetFirewallRule;"
-        " 'Брандмауэр: ' + $r.DisplayName + ' | ' + $r.Direction + ' ' + $r.Action + ' | вкл=' + $r.Enabled"
-        " + ' | профили=' + $r.Profile + ' | ' + $_.Program }"
+        " 'Firewall: ' + $r.DisplayName + ' | ' + $r.Direction + ' ' + $r.Action + ' | enabled=' + $r.Enabled"
+        " + ' | profiles=' + $r.Profile + ' | ' + $_.Program }"
     )
     try:
         out = subprocess.run(
@@ -315,8 +318,8 @@ def _windows_network_report(exe: Path | None) -> str:
             capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         text = out.stdout.decode("utf-8", "replace").strip()
-        if "Брандмауэр" not in text:
-            text += "\nБрандмауэр: правил для uxplay.exe нет"
+        if "Firewall" not in text:
+            text += "\nFirewall: no rules for uxplay.exe"
         return text
     except Exception as e:
-        return f"Сеть/брандмауэр: не удалось узнать ({e})"
+        return f"Network/firewall: unknown ({e})"

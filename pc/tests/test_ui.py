@@ -1,5 +1,6 @@
 """Проверка окна ПК на имитации телефона: поиск, показ, конец трансляции, ошибки."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,9 +15,10 @@ sys.path.insert(0, str(ROOT / "pc"))
 from PySide6.QtCore import QPoint, QRect, QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
-from ccnc import airplay  # noqa: E402
+from ccnc import airplay, i18n  # noqa: E402
 from ccnc.discovery import Device  # noqa: E402
 from ccnc.app import ANDROID, HOME_SIZE, IPHONE, MainWindow, keep_inside  # noqa: E402
+from ccnc.i18n import tr  # noqa: E402
 from ccnc.protocol import STREAM_PORT  # noqa: E402
 from ccnc.ui import load_fonts  # noqa: E402
 
@@ -70,6 +72,32 @@ def test_keep_inside():
     assert keep_inside(QRect(10, 10, 1200, 900), area) == QPoint(0, 0)
 
 
+def test_texts():
+    """Every text exists in all languages with the same placeholders and line breaks."""
+    for key, texts in i18n.TEXTS.items():
+        assert len(texts) == len(i18n.LANGUAGES) and all(texts), key
+        assert len({tuple(sorted(re.findall(r"{(\w+)", t))) for t in texts}) == 1, key
+        assert len({t.count("\n") for t in texts}) == 1, key
+    assert i18n.pick(["ru-RU", "en-US"]) == "ru"
+    assert i18n.pick(["es-419", "es"]) == "es"
+    assert i18n.pick(["nb-NO", "nb"]) == "en"
+    assert i18n.pick(["nb-NO", "nb", "ru-RU"]) == "ru"
+    assert i18n.pick([]) == "en"
+
+
+def test_layout_in_all_languages():
+    _app = QApplication.instance() or QApplication([])
+    load_fonts()
+    system = i18n.language
+    for code in i18n.LANGUAGES:
+        i18n.set_language(code)
+        w = MainWindow()
+        w.show()
+        check_narrow(w)
+        w.close()
+    i18n.set_language(system)
+
+
 def test_ui():
     app = QApplication.instance() or QApplication([])
     load_fonts()
@@ -82,14 +110,14 @@ def test_ui():
     # подключаться некуда: понятная ошибка без кодов
     w._connect("127.0.0.1", 1)
     assert wait_for(lambda: w.android.currentWidget() is w.failed_page), "нет экрана ошибки"
-    assert "Телефон не отвечает" in w.failed_text.text() and w.stage.state == "error"
+    assert w.failed_text.text() == tr("err_no_answer") and w.stage.state == "error"
     w._refresh_android()
 
     fake = subprocess.Popen([sys.executable, str(ROOT / "tools" / "fake_phone.py"), "2000"])
     try:
         assert wait_for(lambda: w.android.currentWidget() is w.found_page), "телефон не найден"
         assert w.stage.state == "found"
-        show = [b for b in w.devices_box.findChildren(QPushButton) if b.text() == "Показать" and b.isVisible()]
+        show = [b for b in w.devices_box.findChildren(QPushButton) if b.text() == tr("show") and b.isVisible()]
         home = w.pos()
         show[0].click()
         assert wait_for(lambda: w.video.frame_size() is not None), "нет картинки"
@@ -123,7 +151,7 @@ def test_ui():
         w._connect("127.0.0.1", STREAM_PORT)
         assert wait_for(lambda: w.video.frame_size() is not None), "нет картинки"
         assert wait_for(lambda: w.stack.currentWidget() is w.home), "не вернулись на главный экран"
-        assert "заблокирован" in w.notice.text() and w.notice.isVisible(), w.notice.text()
+        assert w.notice.text() == tr("ended_locked") and w.notice.isVisible(), w.notice.text()
         if os.environ.get("CCNC_SHOT"):
             w.grab().save(os.environ["CCNC_SHOT"])
     finally:
@@ -133,7 +161,7 @@ def test_ui():
     w.airplay.exe = Path("uxplay")
     w._show_tab(IPHONE)
     w.airplay.state = airplay.ERROR
-    w._on_airplay_state(airplay.ERROR, "AirPlay остановился (код 1).\nudpsink host=127.0.0.1")
+    w._on_airplay_state(airplay.ERROR, "AirPlay stopped (code 1).\nudpsink host=127.0.0.1")
     assert w.iphone.currentWidget() is w.iphone_error and "udpsink" not in w.iphone_error_text.text()
     w._show_tab(ANDROID)
     assert w.stage.state == "search"
@@ -143,5 +171,7 @@ def test_ui():
 
 if __name__ == "__main__":
     test_keep_inside()
+    test_texts()
+    test_layout_in_all_languages()
     test_ui()
     print("OK")

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="idle_title">Muestra tu pantalla en\u00A0el\u00A0PC</string>
+    <string name="idle_text">Por Wi-Fi o por cable, con sonido.</string>
+    <string name="no_permission">Para mostrar la pantalla, toca «Compartir pantalla» y confírmalo en la ventana de Android.</string>
+    <string name="audio">Compartir sonido</string>
+    <string name="quality">Imagen</string>
+    <string name="quality_sharp">Nítida</string>
+    <string name="quality_smooth">Fluida</string>
+    <string name="start">Compartir pantalla</string>
+
+    <string name="waiting_title">Ahora abre CCnC en\u00A0el\u00A0PC</string>
+    <string name="waiting_text">Busca <b>^1</b> y haz clic en «Mostrar».</string>
+    <string name="help_link"><u>¿El PC no ve el teléfono?</u></string>
+    <string name="help_text"><b>Por Wi-Fi.</b> Conecta el teléfono y el PC a la misma red. Las redes de invitados no suelen servir.\n\n<b>Por cable.</b> Activa en los ajustes del teléfono la opción de compartir Internet por USB.\n\n<b>Por dirección.</b> En el PC, haz clic en «¿No aparece el teléfono?» y escribe:\n<b>^1</b></string>
+    <string name="forget_link"><u>Olvidar los PC permitidos</u></string>
+    <string name="no_network">el teléfono no está conectado a ninguna red</string>
+    <string name="cancel">Cancelar</string>
+
+    <string name="confirm_title">¿Permitir este PC?</string>
+    <string name="confirm_text"><b>^1</b> quiere ver tu pantalla. Permítelo solo si es tu PC o sabes de quién es. CCnC no volverá a preguntar por él.</string>
+    <string name="allow">Permitir</string>
+    <string name="deny">No permitir</string>
+
+    <string name="live_title">Tu pantalla está en\u00A0el\u00A0PC</string>
+    <string name="live_text">Allí se ve todo lo que abres, también las notificaciones.</string>
+    <string name="live_audio">El sonido también se oye en el teléfono. Si te molesta, baja el volumen aquí.</string>
+    <string name="live_lock">La pantalla no se apagará sola. No bloquees el teléfono o Android detendrá la transmisión.</string>
+    <string name="finish">Dejar de compartir</string>
+
+    <string name="locked_title">Transmisión detenida</string>
+    <string name="locked_text">El teléfono se bloqueó y, cuando eso pasa, Android deja de compartir la pantalla. Empieza de nuevo.</string>
+    <string name="locked_notice">El teléfono se bloqueó. Toca para empezar de nuevo.</string>
+
+    <string name="error_title">No se pudo compartir la pantalla</string>
+    <string name="retry">Reintentar</string>
+
+    <string name="waiting_notice">Esperando al PC. Abre CCnC en él.</string>
+    <string name="confirm_notice">«%1$s» quiere ver tu pantalla</string>
+    <string name="live_notice">Tu pantalla se ve en «%1$s»</string>
+    <string name="question_title">¿Permitir este PC?</string>
+    <string name="question_text">«%1$s» (%2$s) verá la pantalla del teléfono</string>
+    <string name="channel_stream">Transmisión de pantalla</string>
+    <string name="channel_requests">Solicitudes de conexión</string>
+    <string name="unknown_pc">PC</string>
+
+    <string name="error_permission">Android no permitió compartir la pantalla. Inténtalo de nuevo.</string>
+    <string name="error_start">Inténtalo de nuevo. Si no funciona, reinicia CCnC.</string>
+    <string name="error_network">No hay conexión de red. Revisa el Wi-Fi o el cable e inténtalo de nuevo.</string>
+    <string name="error_encoder">El teléfono no pudo preparar la imagen. Elige «Fluida» e inténtalo de nuevo.</string>
+</resources>

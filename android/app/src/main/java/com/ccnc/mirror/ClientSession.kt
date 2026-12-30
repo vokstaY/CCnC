@@ -10,13 +10,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Одно подключение программы на ПК. Пакеты пишут потоки видео и звука, поэтому send() синхронизирован. */
 class ClientSession(
     private val socket: Socket,
+    private val unknownName: String,
     private val onClosed: (ClientSession) -> Unit,
 ) {
     private val input = DataInputStream(socket.getInputStream())
     private val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 128 * 1024))
     private val closed = AtomicBoolean(false)
 
-    var peerName: String = "ПК"
+    var peerName: String = unknownName
         private set
 
     /** Постоянный случайный ключ ПК, чтобы не спрашивать о нём каждый раз. null у старых версий CCnC. */
@@ -40,7 +41,7 @@ class ClientSession(
             val name = ByteArray(nameLen)
             input.readFully(name)
             // Имя показываем в вопросе «Разрешить этому ПК?», поэтому убираем переносы и обрезаем.
-            peerName = String(name, Charsets.UTF_8).filterNot { it.isISOControl() }.trim().take(60).ifBlank { "ПК" }
+            peerName = String(name, Charsets.UTF_8).filterNot { it.isISOControl() }.trim().take(60).ifBlank { unknownName }
             if (version >= 2) {
                 val key = ByteArray(Protocol.PEER_KEY_BYTES)
                 input.readFully(key)

@@ -13,6 +13,8 @@ DROP = ("opengl32sw", "qt6quick", "qt6qml", "qt6pdf", "qt6virtualkeyboard", "qt6
 
 def keep(entry):
     name = entry[0].lower()
+    if name.endswith(("qtbase_ru.qm", "qtbase_es.qm")):  # Qt's own texts for our languages
+        return True
     return not any(d in name for d in DROP)
 
 

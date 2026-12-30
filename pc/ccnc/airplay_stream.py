@@ -17,6 +17,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage
 
+from .i18n import tr
 from .stream import AV_CODEC_FLAG_LOW_DELAY, AudioPlayer, StreamClient
 
 AUDIO_RATE = 44100
@@ -181,7 +182,7 @@ class AirPlayStream(QObject):
                 break
             if now - last_stats >= 1.0 and self.last_frame_time and now - self.last_frame_time < 2:
                 dt = now - last_stats
-                self.stats.emit(f"{self._frames / dt:.0f} к/с · {self._bytes * 8 / dt / 1e6:.1f} Мбит/с")
+                self.stats.emit(tr("stats", fps=self._frames / dt, mbps=self._bytes * 8 / dt / 1e6))
                 self._frames = self._bytes = 0
                 last_stats = now
             elif now - last_stats >= 1.0:

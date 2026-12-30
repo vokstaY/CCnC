@@ -38,7 +38,7 @@ class StreamService : Service() {
         data class Streaming(val peer: String) : State()
         /** Телефон заблокировали, и Android остановил показ. */
         object Locked : State()
-        data class Error(val message: String) : State()
+        data class Error(val messageId: Int) : State()
     }
 
     private lateinit var control: Handler
@@ -114,7 +114,7 @@ class StreamService : Service() {
         // На Android 14+ startForeground обязан быть вызван ДО getMediaProjection.
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Ждём компьютер. Откройте на нём CCnC."),
+            buildNotification(getString(R.string.waiting_notice)),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         )
 
@@ -129,7 +129,7 @@ class StreamService : Service() {
         val mpm = getSystemService(MediaProjectionManager::class.java)
         val p = if (data != null) mpm.getMediaProjection(resultCode, data) else null
         if (p == null) {
-            setState(State.Error("Android не дал разрешение на показ экрана. Попробуйте ещё раз."))
+            setState(State.Error(R.string.error_permission))
             stopSelf()
             return START_NOT_STICKY
         }
@@ -172,7 +172,7 @@ class StreamService : Service() {
             setState(State.Waiting(NetUtil.localIpv4Addresses()))
         } catch (e: Exception) {
             Log.e(TAG, "start failed", e)
-            setState(State.Error("Попробуйте ещё раз. Если не поможет, перезапустите CCnC."))
+            setState(State.Error(R.string.error_start))
             stopSelf()
         }
     }
@@ -202,7 +202,7 @@ class StreamService : Service() {
             while (!server.isClosed) {
                 val socket = server.accept()
                 socket.tcpNoDelay = true
-                val s = ClientSession(socket) { closed -> control.post { onSessionClosed(closed) } }
+                val s = ClientSession(socket, getString(R.string.unknown_pc)) { closed -> control.post { onSessionClosed(closed) } }
                 if (!s.readHello()) {
                     socket.close()
                     continue
@@ -213,7 +213,7 @@ class StreamService : Service() {
             if (serverSocket?.isClosed != true) {
                 Log.e(TAG, "server failed", e)
                 control.post {
-                    setState(State.Error("Нет связи с сетью. Проверьте Wi-Fi или кабель и попробуйте ещё раз."))
+                    setState(State.Error(R.string.error_network))
                 }
             }
         }
@@ -279,7 +279,7 @@ class StreamService : Service() {
             enc.start(size.first, size.second)
         } catch (e: Exception) {
             Log.e(TAG, "encoder start failed", e)
-            setState(State.Error("Телефон не смог подготовить картинку. Выберите «Плавнее» и попробуйте ещё раз."))
+            setState(State.Error(R.string.error_encoder))
             s.close()
             return
         }
@@ -355,10 +355,10 @@ class StreamService : Service() {
     private fun setState(s: State, onAnswer: ((Boolean) -> Unit)? = null) {
         state = s
         val text = when (s) {
-            is State.Waiting -> "Ждём компьютер. Откройте на нём CCnC."
-            is State.Confirm -> "Компьютер «${s.peer}» хочет видеть ваш экран"
-            is State.Streaming -> "Ваш экран видно на компьютере «${s.peer}»"
-            is State.Error -> s.message
+            is State.Waiting -> getString(R.string.waiting_notice)
+            is State.Confirm -> getString(R.string.confirm_notice, s.peer)
+            is State.Streaming -> getString(R.string.live_notice, s.peer)
+            is State.Error -> getString(s.messageId)
             State.Idle, State.Locked -> null
         }
         if (text != null && projection != null) {
@@ -371,10 +371,12 @@ class StreamService : Service() {
     }
 
     private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "Трансляция", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(
+            CHANNEL_ID, getString(R.string.channel_stream), NotificationManager.IMPORTANCE_LOW
+        )
         // Отдельный канал: вопрос о новом ПК должен всплывать поверх других приложений.
         val questions = NotificationChannel(
-            CONFIRM_CHANNEL_ID, "Запросы на подключение", NotificationManager.IMPORTANCE_HIGH
+            CONFIRM_CHANNEL_ID, getString(R.string.channel_requests), NotificationManager.IMPORTANCE_HIGH
         )
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(channel, questions))
     }
@@ -392,12 +394,12 @@ class StreamService : Service() {
         }
         return Notification.Builder(this, CONFIRM_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Разрешить этому ПК?")
-            .setContentText("«${s.peerName}» (${s.address}) увидит экран телефона")
+            .setContentTitle(getString(R.string.question_title))
+            .setContentText(getString(R.string.question_text, s.peerName, s.address))
             .setContentIntent(open)
             .setTimeoutAfter(CONFIRM_TIMEOUT_MS)
-            .addAction(action("Не разрешать", 2, ACTION_DENY))
-            .addAction(action("Разрешить", 3, ACTION_ALLOW))
+            .addAction(action(getString(R.string.deny), 2, ACTION_DENY))
+            .addAction(action(getString(R.string.allow), 3, ACTION_ALLOW))
             .build()
     }
 
@@ -427,7 +429,7 @@ class StreamService : Service() {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Закончить", stop).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.finish), stop).build())
             .build()
     }
 

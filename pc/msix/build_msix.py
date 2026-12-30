@@ -36,11 +36,13 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
   <Resources>
+    <Resource Language="en-US" />
     <Resource Language="ru-RU" />
+    <Resource Language="es-ES" />
   </Resources>
   <Applications>
     <Application Id="CCnC" Executable="CCnC.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="CCnC" Description="Экран и звук телефона на компьютере"
+      <uap:VisualElements DisplayName="CCnC" Description="Your phone's screen and sound on your computer"
                           BackgroundColor="transparent"
                           Square150x150Logo="Assets\\Square150x150Logo.png"
                           Square44x44Logo="Assets\\Square44x44Logo.png" />
@@ -119,7 +121,7 @@ def main():
     (layout / "AppxManifest.xml").write_text(manifest(), encoding="utf-8")
     config = layout.parent / "priconfig.xml"
     makepri = sdk_tool("makepri.exe")
-    subprocess.run([makepri, "createconfig", "/cf", config, "/dq", "ru-RU", "/o"], check=True)
+    subprocess.run([makepri, "createconfig", "/cf", config, "/dq", "en-US", "/o"], check=True)
     # всё в одном resources.pri: без этого makepri выносит крупные значки в отдельные пакеты
     config.write_bytes(re.sub(rb"<packaging>.*?</packaging>", b"", config.read_bytes(), flags=re.S))
     # индексируем только Assets: в папке программы полно посторонних файлов

@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "pc"))
 from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
 
 from ccnc.discovery import discover  # noqa: E402
+from ccnc.i18n import tr  # noqa: E402
 from ccnc.stream import StreamClient, pc_key  # noqa: E402
 
 
@@ -45,7 +46,7 @@ def test_approval():
     got = run_client(8, CCNC_FAKE_DELAY="6")
     assert got == {"waiting": 1, "name": "Тестовый телефон", "error": None}, got
     got = run_client(4, CCNC_FAKE_DELAY="2", CCNC_FAKE_REJECT="1")
-    assert got["waiting"] == 1 and got["name"] is None and "Разрешить" in got["error"], got
+    assert got["waiting"] == 1 and got["name"] is None and got["error"] == tr("err_rejected"), got
 
 
 def test_last_frame_after_burst():

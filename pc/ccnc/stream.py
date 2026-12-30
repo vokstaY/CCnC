@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, QSettings, Signal
 from PySide6.QtGui import QImage
 
 from . import protocol as P
+from .i18n import tr
 
 try:
     import sounddevice as sd
@@ -61,7 +62,7 @@ class AudioPlayer:
 
     def start(self):
         if sd is None:
-            self.error = "звук недоступен (нет PortAudio)"
+            self.error = tr("sound_unavailable", reason="PortAudio")
             return
         try:
             self._stream = sd.RawOutputStream(
@@ -74,7 +75,7 @@ class AudioPlayer:
             )
             self._stream.start()
         except Exception as e:  # нет устройства вывода и т.п.
-            self.error = f"звук недоступен: {e}"
+            self.error = tr("sound_unavailable", reason=e)
             self._stream = None
 
     def stop(self):
@@ -180,8 +181,7 @@ class StreamClient(QObject):
                 sock.settimeout(APPROVAL_TIMEOUT)
                 name, flags = P.read_hello(sock)
             except (socket.timeout, ConnectionError):
-                raise ConnectionError("Телефон не принял подключение: в нём не нажали «Разрешить» "
-                                      "или он уже показывает экран другому компьютеру.")
+                raise ConnectionError(tr("err_rejected"))
             sock.settimeout(None)
             has_audio = bool(flags & P.FLAG_AUDIO)
             if has_audio:
@@ -204,7 +204,7 @@ class StreamClient(QObject):
                     dt = now - last_stats
                     fps = self._frames / dt
                     self._frames = 0
-                    self.stats.emit(f"{fps:.0f} к/с · {received * 8 / dt / 1e6:.1f} Мбит/с")
+                    self.stats.emit(tr("stats", fps=fps, mbps=received * 8 / dt / 1e6))
                     received = 0
                     last_stats = now
         except Exception as e:
@@ -212,8 +212,7 @@ class StreamClient(QObject):
                 if isinstance(e, P.ProtocolError) or (isinstance(e, ConnectionError) and e.errno is None):
                     msg = str(e)  # наши собственные понятные сообщения
                 else:
-                    msg = ("Телефон не отвечает. Проверьте, что на нём нажата кнопка «Начать трансляцию» "
-                           "и он в одной сети с компьютером.")
+                    msg = tr("err_no_answer")
                 self.failed.emit(msg)
         finally:
             self._video_q.put(None)

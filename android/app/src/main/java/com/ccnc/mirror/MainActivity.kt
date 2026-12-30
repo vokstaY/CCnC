@@ -226,7 +226,7 @@ class MainActivity : Activity() {
             is StreamService.State.Error -> {
                 stage.mode = Mode.ERROR
                 title.setText(R.string.error_title)
-                details.text = state.message
+                details.setText(state.messageId)
                 setMainButton(R.string.retry, R.drawable.btn_primary, R.color.on_teal)
             }
         }
