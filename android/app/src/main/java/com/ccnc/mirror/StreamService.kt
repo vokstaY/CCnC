@@ -27,6 +27,7 @@ import android.util.Log
 import android.view.Display
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import javax.net.ssl.SSLContext
 
 class StreamService : Service() {
 
@@ -168,7 +169,8 @@ class StreamService : Service() {
             ).apply { setReferenceCounted(false) }
 
             discovery = DiscoveryResponder(deviceName) { session != null || pending != null }.also { it.start() }
-            Thread({ acceptLoop() }, "ccnc-server").start()
+            val tls = PhoneIdentity.sslContext()
+            Thread({ acceptLoop(tls) }, "ccnc-server").start()
             setState(State.Waiting(NetUtil.localIpv4Addresses()))
         } catch (e: Exception) {
             Log.e(TAG, "start failed", e)
@@ -193,7 +195,7 @@ class StreamService : Service() {
         stopSelf()
     }
 
-    private fun acceptLoop() {
+    private fun acceptLoop(tls: SSLContext) {
         try {
             val server = ServerSocket()
             server.reuseAddress = true
@@ -201,10 +203,15 @@ class StreamService : Service() {
             serverSocket = server
             while (!server.isClosed) {
                 val socket = server.accept()
-                socket.tcpNoDelay = true
-                val s = ClientSession(socket) { closed -> control.post { onSessionClosed(closed) } }
-                if (!s.readHello()) {
+                val s = try {
+                    ClientSession.open(socket, tls) { closed -> control.post { onSessionClosed(closed) } }
+                } catch (e: Exception) {
+                    Log.w(TAG, "no secure connection", e)
                     socket.close()
+                    continue
+                }
+                if (!s.readHello()) {
+                    s.close()
                     continue
                 }
                 control.post { requestSession(s) }
@@ -229,7 +236,7 @@ class StreamService : Service() {
         }
         s.watchDisconnect()
         val key = s.peerKey
-        if (key != null && key in allowedPeers(this)) {
+        if (key in allowedPeers(this)) {
             startSession(s)
             return
         }
@@ -244,7 +251,7 @@ class StreamService : Service() {
         if (pending !== s) return
         clearPending()
         if (allow && !s.isClosed) {
-            s.peerKey?.let { rememberPeer(this, it) }
+            rememberPeer(this, s.peerKey)
             startSession(s)
         } else {
             if (!allow) rejectedUntil[s.address] = SystemClock.elapsedRealtime() + REJECT_PAUSE_MS

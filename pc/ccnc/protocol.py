@@ -1,9 +1,12 @@
 """Протокол обмена с Android-приложением. Должен совпадать с Protocol.kt."""
+import hashlib
+import hmac
 import socket
+import ssl
 import struct
 
 MAGIC = b"CCNC"
-VERSION = 2
+VERSION = 3
 PEER_KEY_BYTES = 16
 STREAM_PORT = 27183
 DISCOVERY_PORT = 27184
@@ -42,15 +45,37 @@ def recv_exact(sock: socket.socket, n: int) -> bytes:
     return bytes(buf)
 
 
+def tls_wrap(sock: socket.socket) -> ssl.SSLSocket:
+    """Wraps a connected socket in TLS 1.3; the caller runs do_handshake().
+
+    Phones have self-signed certificates, so there is no authority to check them against.
+    peer_key() ties the PC's key to the certificate instead.
+    """
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx.wrap_socket(sock, do_handshake_on_connect=False)
+
+
+def peer_key(pc_key: bytes, phone_cert: bytes) -> bytes:
+    """The key this PC shows to one particular phone.
+
+    It differs for every certificate, so a device posing as the phone gets a key that the real
+    phone does not know, and the real phone asks its owner before letting it in.
+    """
+    return hmac.new(pc_key, hashlib.sha256(phone_cert).digest(), hashlib.sha256).digest()[:PEER_KEY_BYTES]
+
+
 def build_hello(name: str, peer_key: bytes) -> bytes:
     """peer_key — постоянный ключ этого ПК: по нему телефон узнаёт, что его уже разрешили."""
     raw = name.encode("utf-8")[:200]
     return MAGIC + struct.pack(">BH", VERSION, len(raw)) + raw + peer_key
 
 
-def read_hello(sock: socket.socket) -> tuple[str, int]:
-    """Возвращает (имя телефона, флаги)."""
-    if recv_exact(sock, 4) != MAGIC:
+def read_hello(sock: socket.socket, start: bytes = b"") -> tuple[str, int]:
+    """Returns (phone name, flags). start holds the bytes that have already been read."""
+    if start + recv_exact(sock, 4 - len(start)) != MAGIC:
         raise ProtocolError("Это не телефон с CCnC")
     version, name_len = struct.unpack(">BH", recv_exact(sock, 3))
     if version < 1:

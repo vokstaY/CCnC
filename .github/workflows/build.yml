@@ -90,6 +90,45 @@ jobs:
             CCnC.apk
             CCnC.aab
 
+  # The real app in an Android emulator, cast to the real PC client: encryption, the "Allow" question, picture.
+  android-emulator:
+    name: Android ${{ matrix.api }} emulator to PC client
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build APK and install the PC client
+        run: |
+          (cd android && chmod +x gradlew && ./gradlew --no-daemon assembleRelease)
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libportaudio2
+          pip install -r pc/requirements.txt
+      - name: Allow hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Cast from the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          script: python tools/emulator_test.py android/app/build/outputs/apk/release/app-release.apk
+
   pc-test:
     name: PC app tests
     runs-on: ubuntu-latest
@@ -249,6 +288,10 @@ jobs:
           Add-AppxPackage -Register "$layout\AppxManifest.xml"
           $pkg = Get-AppxPackage -Name $name
           if (-not $pkg) { throw "package is not registered" }
+          # Without these rules Windows would ask about the firewall, and only an administrator can answer.
+          $rules = Get-NetFirewallApplicationFilter | Where-Object Program -like "*uxplay.exe" | Get-NetFirewallRule
+          $rules | Format-Table DisplayName, Direction, Action, Profile, Enabled | Out-String | Write-Host
+          if (-not $rules) { Write-Host "::warning::no firewall rules for uxplay.exe" }
           Write-Host "Launching $($pkg.PackageFamilyName)"
           explorer.exe "shell:AppsFolder\$($pkg.PackageFamilyName)!CCnC"
           $window = $null
@@ -261,6 +304,33 @@ jobs:
           if ($window.MainWindowTitle -notlike "*CCnC*") { throw "unexpected window: $($window.MainWindowTitle)" }
           Stop-Process -Name CCnC -Force
           Remove-AppxPackage $pkg.PackageFullName
+      # The same checks that the Store runs. The package is signed with a throwaway certificate for this.
+      - name: Windows App Certification Kit
+        timeout-minutes: 25
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $msix = "$env:RUNNER_TEMP\signed.msix"
+          Copy-Item CCnC.msix $msix
+          $publisher = ([xml](Get-Content -Encoding utf8 "$env:RUNNER_TEMP\msix\layout\AppxManifest.xml")).Package.Identity.Publisher
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -CertStoreLocation Cert:\LocalMachine\My `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\test.cer" | Out-Null
+          Import-Certificate "$env:RUNNER_TEMP\test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          $signtool = Get-Item "$kits\bin\10.*\x64\signtool.exe" | Select-Object -Last 1
+          & $signtool.FullName sign /fd SHA256 /sm /sha1 $cert.Thumbprint $msix
+          if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+          $appcert = "$kits\App Certification Kit\appcert.exe"
+          & $appcert reset
+          & $appcert test -appxpackagepath $msix -reportoutputpath "$env:RUNNER_TEMP\wack.xml"
+          $report = [xml](Get-Content -Encoding utf8 "$env:RUNNER_TEMP\wack.xml")
+          Write-Host "Overall: $($report.REPORT.OVERALL_RESULT)"
+          foreach ($t in $report.SelectNodes("//TEST")) {
+            $result = $t.RESULT.InnerText
+            Write-Host "$result  $($t.NAME) (optional: $($t.OPTIONAL))"
+            if ($result -ne "PASS") { $t.SelectNodes("MESSAGES/MESSAGE") | ForEach-Object { Write-Host "    $($_.TEXT)" } }
+          }
       - name: Zip Windows package
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh

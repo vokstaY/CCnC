@@ -9,8 +9,11 @@ CCNC_FAKE_LOCK=1 — в конце сообщить, что телефон за�
 import math
 import os
 import socket
+import ssl
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from fractions import Fraction
@@ -24,6 +27,19 @@ from ccnc import protocol as P  # noqa: E402
 
 NAME = "Тестовый телефон"
 BURST_FRAMES = 90
+
+
+def tls_context() -> ssl.SSLContext:
+    """A fresh self-signed certificate, like the one a phone makes for itself (needs openssl in PATH)."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    with tempfile.TemporaryDirectory() as tmp:
+        cert, key = Path(tmp, "cert.pem"), Path(tmp, "key.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                        "-nodes", "-subj", "/CN=CCnC", "-days", "2", "-keyout", key, "-out", cert],
+                       check=True, capture_output=True)
+        ctx.load_cert_chain(cert, key)
+    return ctx
 
 
 def discovery_responder():
@@ -53,7 +69,7 @@ def serve(conn, frames_limit=None):
         conn.close()
         return
     name = NAME.encode()
-    conn.sendall(P.MAGIC + struct.pack(">BH", 1, len(name)) + name + bytes([P.FLAG_AUDIO]))
+    conn.sendall(P.MAGIC + struct.pack(">BH", P.VERSION, len(name)) + name + bytes([P.FLAG_AUDIO]))
     lock = threading.Lock()
     stop = threading.Event()
 
@@ -112,6 +128,7 @@ def serve(conn, frames_limit=None):
 
 
 def main():
+    tls = tls_context()
     threading.Thread(target=discovery_responder, daemon=True).start()
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -121,6 +138,12 @@ def main():
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else None
     while True:
         conn, _ = srv.accept()
+        try:
+            conn = tls.wrap_socket(conn, server_side=True)
+        except OSError as e:
+            print("TLS:", e)
+            conn.close()
+            continue
         serve(conn, limit)
 
 

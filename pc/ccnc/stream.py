@@ -3,6 +3,7 @@ import collections
 import queue
 import secrets
 import socket
+import ssl
 import threading
 import time
 
@@ -21,6 +22,7 @@ except Exception:  # нет PortAudio — работаем без звука
 AV_CODEC_FLAG_LOW_DELAY = 1 << 19
 MAX_BACKLOG = 60       # кадров в очереди, после которых перескакиваем к свежему ключевому
 MAX_FRAME_GAP = 0.1    # если декодер отстал, показываем хотя бы один кадр за это время, с
+HANDSHAKE_TIMEOUT = 10  # the phone creates its certificate on the first connection, s
 APPROVAL_TIMEOUT = 75  # телефон ждёт ответа 60 с, затем сам закрывает соединение
 
 
@@ -169,16 +171,23 @@ class StreamClient(QObject):
             sock = socket.create_connection((self.host, self.port), timeout=5)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
-            self._sock = sock
-            sock.sendall(P.build_hello(self.pc_name, pc_key()))
+            self._sock = sock = P.tls_wrap(sock)
+            sock.settimeout(HANDSHAKE_TIMEOUT)
+            try:
+                sock.do_handshake()
+            except (ssl.SSLError, ConnectionError):  # versions before 1.0.0 do not speak TLS
+                raise P.ProtocolError("На телефоне старая версия CCnC. Обновите приложение.")
+            key = P.peer_key(pc_key(), sock.getpeercert(binary_form=True))
+            sock.sendall(P.build_hello(self.pc_name, key))
             sock.settimeout(1)
             try:
+                start = b""
                 try:
-                    sock.recv(1, socket.MSG_PEEK)
+                    start = P.recv_exact(sock, 1)
                 except socket.timeout:
                     self.awaiting_approval.emit()
                 sock.settimeout(APPROVAL_TIMEOUT)
-                name, flags = P.read_hello(sock)
+                name, flags = P.read_hello(sock, start)
             except (socket.timeout, ConnectionError):
                 raise ConnectionError("Телефон не принял подключение: в нём не нажали «Разрешить» "
                                       "или он уже показывает экран другому компьютеру.")

@@ -3,6 +3,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -12,6 +13,7 @@ sys.path.insert(0, str(ROOT / "pc"))
 
 from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
 
+from ccnc import protocol as P  # noqa: E402
 from ccnc.discovery import discover  # noqa: E402
 from ccnc.stream import StreamClient, pc_key  # noqa: E402
 
@@ -61,6 +63,36 @@ def test_pc_key_is_stable():
     assert pc_key() == pc_key() and len(pc_key()) == 16
 
 
+def test_connection_is_encrypted():
+    """The PC says nothing readable before TLS, and names an outdated phone app as the cause."""
+    seen = bytearray()
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def old_phone():  # versions before 1.0.0 hang up on anything but their own greeting
+        conn, _ = srv.accept()
+        seen.extend(conn.recv(4096))
+        conn.close()
+
+    threading.Thread(target=old_phone, daemon=True).start()
+    app = QCoreApplication.instance() or QCoreApplication([])
+    client = StreamClient("127.0.0.1", srv.getsockname()[1], pc_name="SecretPcName")
+    errors = []
+    client.failed.connect(errors.append)
+    client.failed.connect(app.quit)
+    client.start()
+    QTimer.singleShot(5000, app.quit)
+    app.exec()
+    client.stop()
+    srv.close()
+    assert seen[0] == 0x16 and b"SecretPcName" not in seen and P.MAGIC not in seen, bytes(seen)
+    assert len(errors) == 1 and "старая версия" in errors[0], errors
+
+
+def test_key_differs_for_every_phone():
+    keys = {P.peer_key(pc_key(), cert) for cert in (b"phone", b"impostor")}
+    assert len(keys) == 2 and all(len(k) == P.PEER_KEY_BYTES for k in keys) and pc_key() not in keys
+
+
 def test_end_to_end():
     fake = subprocess.Popen([sys.executable, str(ROOT / "tools" / "fake_phone.py"), "200"])
     try:
@@ -93,4 +125,6 @@ if __name__ == "__main__":
     test_approval()
     test_last_frame_after_burst()
     test_pc_key_is_stable()
+    test_connection_is_encrypted()
+    test_key_differs_for_every_phone()
     print("OK")

@@ -11,11 +11,14 @@ def selftest() -> int:
     """Проверка, что в собранном EXE есть декодер H.264, звук и Qt (используется в CI)."""
     try:
         import base64
+        import ssl
 
         import av
         import sounddevice  # noqa: F401  (подтягивает PortAudio)
         from PySide6.QtWidgets import QApplication, QLabel
 
+        if not ssl.HAS_TLSv1_3:
+            raise RuntimeError("no TLS 1.3")
         ctx = av.CodecContext.create("h264", "r")
         frames = ctx.decode(av.Packet(base64.b64decode(SELFTEST_H264))) + ctx.decode(None)
         red, green, blue = frames[0].to_ndarray(format="rgb24")[5, 5]

@@ -6,10 +6,13 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 
 /** Одно подключение программы на ПК. Пакеты пишут потоки видео и звука, поэтому send() синхронизирован. */
-class ClientSession(
-    private val socket: Socket,
+class ClientSession private constructor(
+    private val raw: Socket,
+    private val socket: SSLSocket,
     private val onClosed: (ClientSession) -> Unit,
 ) {
     private val input = DataInputStream(socket.getInputStream())
@@ -19,8 +22,8 @@ class ClientSession(
     var peerName: String = "ПК"
         private set
 
-    /** Постоянный случайный ключ ПК, чтобы не спрашивать о нём каждый раз. null у старых версий CCnC. */
-    var peerKey: String? = null
+    /** Permanent key of the PC for this phone, so we don't ask about it every time. */
+    var peerKey: String = ""
         private set
 
     val address: String = socket.inetAddress?.hostAddress.orEmpty()
@@ -30,22 +33,19 @@ class ClientSession(
     /** Читает приветствие ПК. Возвращает false, если это не наша программа. */
     fun readHello(): Boolean {
         return try {
-            socket.soTimeout = 5000
             val magic = ByteArray(4)
             input.readFully(magic)
             if (String(magic, Charsets.US_ASCII) != Protocol.MAGIC) return false
             val version = input.readUnsignedByte()
-            if (version < 1) return false
+            if (version < Protocol.VERSION) return false
             val nameLen = input.readUnsignedShort()
             val name = ByteArray(nameLen)
             input.readFully(name)
             // Имя показываем в вопросе «Разрешить этому ПК?», поэтому убираем переносы и обрезаем.
             peerName = String(name, Charsets.UTF_8).filterNot { it.isISOControl() }.trim().take(60).ifBlank { "ПК" }
-            if (version >= 2) {
-                val key = ByteArray(Protocol.PEER_KEY_BYTES)
-                input.readFully(key)
-                peerKey = key.joinToString("") { "%02x".format(it) }
-            }
+            val key = ByteArray(Protocol.PEER_KEY_BYTES)
+            input.readFully(key)
+            peerKey = key.joinToString("") { "%02x".format(it) }
             socket.soTimeout = 0
             true
         } catch (_: Exception) {
@@ -111,10 +111,29 @@ class ClientSession(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        try {
-            socket.close()
-        } catch (_: Exception) {
+        // Close the TCP socket first: closing TLS wants to say goodbye and would wait for a stuck network.
+        for (s in listOf(raw, socket)) {
+            try {
+                s.close()
+            } catch (_: Exception) {
+            }
         }
         onClosed(this)
+    }
+
+    companion object {
+        private const val HELLO_TIMEOUT_MS = 5000
+
+        /** Encrypts a new connection. Throws if the other side does not speak TLS. */
+        fun open(raw: Socket, tls: SSLContext, onClosed: (ClientSession) -> Unit): ClientSession {
+            raw.tcpNoDelay = true
+            raw.soTimeout = HELLO_TIMEOUT_MS
+            val socket = tls.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, raw.port, true) as SSLSocket
+            socket.useClientMode = false
+            socket.enabledProtocols = arrayOf("TLSv1.3")
+            socket.soTimeout = HELLO_TIMEOUT_MS
+            socket.startHandshake()
+            return ClientSession(raw, socket, onClosed)
+        }
     }
 }
