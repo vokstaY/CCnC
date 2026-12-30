@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QPoint, QRect, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QMessageBox, QPushButton, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QMainWindow, QMessageBox, QPushButton, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import __version__
@@ -115,7 +115,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_TITLE)
-        self.resize(480, 760)
+        self._resize_home()
         self.settings = QSettings("CCnC", "CCnC")
         self.client: StreamClient | None = None
         self._resized_for_video = False
@@ -125,7 +125,12 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
-        self.stack.addWidget(self._build_connect_page())
+        scroll = QScrollArea()  # на невысоких экранах страница целиком не помещается
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(self._build_connect_page())
+        self.stack.addWidget(scroll)
         self.stack.addWidget(self._build_viewer_page())
 
         self.discovery = DiscoveryWorker()
@@ -152,6 +157,10 @@ class MainWindow(QMainWindow):
         esc = QAction(self, shortcut=QKeySequence("Escape"), triggered=self._exit_fullscreen)
         self.addAction(fs)
         self.addAction(esc)
+
+    def _resize_home(self):
+        available = self.screen().availableGeometry().height() - 40  # заголовок окна
+        self.resize(500, min(860, available))
 
     # ---------- страница подключения ----------
     def _build_connect_page(self) -> QWidget:
@@ -522,7 +531,7 @@ class MainWindow(QMainWindow):
         self._exit_fullscreen()
         self.stack.setCurrentIndex(0)
         self.setWindowTitle(APP_TITLE)
-        self.resize(480, 760)
+        self._resize_home()
         self._scan()
 
     def _disconnect_clicked(self):
@@ -612,7 +621,7 @@ class MainWindow(QMainWindow):
     def _on_failed(self, message: str):
         self.disconnect_phone()
         self.setWindowTitle(APP_TITLE)
-        self.resize(480, 760)
+        self._resize_home()
         QMessageBox.warning(self, "CCnC", message)
 
     def _on_disconnected(self):
@@ -620,7 +629,7 @@ class MainWindow(QMainWindow):
             return
         self.disconnect_phone()
         self.setWindowTitle(APP_TITLE)
-        self.resize(480, 760)
+        self._resize_home()
         self.search_label.setText("Трансляция завершена.")
 
     # ---------- звук и экран ----------
