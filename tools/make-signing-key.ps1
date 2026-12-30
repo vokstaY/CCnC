@@ -1,11 +1,11 @@
-﻿# Создаёт постоянный ключ подписи Android-приложения CCnC. Запускать ОДИН раз:
+﻿# Creates the permanent signing key of the CCnC Android app. Run it ONCE:
 #   powershell -ExecutionPolicy Bypass -File tools\make-signing-key.ps1
-# Ничего ставить не нужно. Ключ никуда не отправляется.
+# Nothing has to be installed. The key is not sent anywhere.
 param([string]$OutDir = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "CCnC-key"))
 $ErrorActionPreference = "Stop"
 
 $pfx = Join-Path $OutDir "ccnc.pfx"
-if (Test-Path $pfx) { throw "Ключ уже есть: $pfx. Второй создавать нельзя: обновления перестанут ставиться." }
+if (Test-Path $pfx) { throw "The key already exists: $pfx. Do not create a second one: updates would stop installing." }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
 $bytes = New-Object byte[] 24
@@ -25,6 +25,6 @@ try {
 [IO.File]::WriteAllText((Join-Path $OutDir "CCNC_KEYSTORE_BASE64.txt"),
     [Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx)))
 
-Write-Host "Готово: $OutDir"
-Write-Host "Содержимое двух файлов .txt вставьте в секреты GitHub с такими же именами."
-Write-Host "Папку сохраните в двух местах. Потеряете ключ - не сможете обновлять APK с GitHub."
+Write-Host "Done: $OutDir"
+Write-Host "Paste the contents of the two .txt files into GitHub secrets with the same names."
+Write-Host "Keep the folder in two places. If you lose the key, you cannot update the APK from GitHub any more."

@@ -1,10 +1,10 @@
-"""Собирает MSIX для Microsoft Store из готовой папки CCnC (нужен Windows SDK).
+"""Builds the MSIX for Microsoft Store from a finished CCnC folder (needs the Windows SDK).
 
-python pc/msix/build_msix.py <папка CCnC> <рабочая папка> <CCnC.msix>
+python pc/msix/build_msix.py <CCnC folder> <work folder> <CCnC.msix>
 
-DisplayName в точности повторяет имя, зарезервированное в Store. Остальные имя и издатель берутся из identity.json (Partner Center → Product identity). Пока они пустые
-или версия 0.x, получается пакет для проверки с выдуманным издателем: в Store его не загрузить.
-Подписывать пакет не нужно, Store подпишет сам.
+DisplayName must match the name reserved in the Store exactly. Name and publisher come from identity.json (Partner Center → Product identity). While they are empty
+or the version is 0.x, the result is a test package with a made-up publisher that cannot be uploaded to the Store.
+There is no need to sign the package, the Store does that itself.
 """
 import json
 import os
@@ -36,18 +36,20 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
   <Resources>
+    <Resource Language="en-US" />
+    <Resource Language="es-ES" />
     <Resource Language="ru-RU" />
   </Resources>
   <Applications>
     <Application Id="CCnC" Executable="CCnC.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="CCnC" Description="Экран и звук телефона на компьютере"
+      <uap:VisualElements DisplayName="CCnC" Description="Your phone's screen and sound on your PC"
                           BackgroundColor="transparent"
                           Square150x150Logo="Assets\\Square150x150Logo.png"
                           Square44x44Logo="Assets\\Square44x44Logo.png" />
     </Application>
   </Applications>
   <Extensions>
-    <!-- Приём с iPhone: без этих правил Windows спрашивает про брандмауэр. Только домашние и рабочие сети. -->
+    <!-- iPhone casting: without these rules Windows asks about the firewall. Home and work networks only. -->
     <desktop2:Extension Category="windows.firewallRules">
       <desktop2:FirewallRules Executable="uxplay\\bin\\uxplay.exe">
         <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="domainAndPrivate" />
@@ -70,9 +72,9 @@ def app_version() -> tuple[int, int, int]:
 def manifest() -> str:
     identity = json.loads((HERE / "identity.json").read_text(encoding="utf-8"))
     major, minor, patch = app_version()
-    # Store не принимает версии 0.x, а без имени и издателя в него ничего не загрузить
+    # The Store rejects 0.x versions, and without a name and publisher nothing can be uploaded to it
     if not all(identity.values()) or major == 0:
-        print("::warning::Проверочный MSIX, не для Store: заполните identity.json и поднимите версию до 1.0.0")
+        print("::warning::Test MSIX, not for the Store: fill in identity.json and raise the version to 1.0.0")
         identity, major = {**identity, **TEST_IDENTITY}, major or 1
     fields = {k: escape(v, {'"': "&quot;"}) for k, v in identity.items()}
     return MANIFEST.format(version=f"{major}.{minor}.{patch}.0", **fields)
@@ -94,12 +96,12 @@ def logos(out: Path):
         svg.render(p)
         p.end()
         if not img.save(str(out / name)):
-            sys.exit(f"не удалось сохранить {name}")
+            sys.exit(f"could not save {name}")
 
     for base, size in (("StoreLogo", 50), ("Square44x44Logo", 44), ("Square150x150Logo", 150)):
         for scale in (100, 200, 400):
             save(f"{base}.scale-{scale}.png", size * scale // 100)
-    for size in (16, 24, 32, 48, 256):  # панель задач и меню «Пуск»
+    for size in (16, 24, 32, 48, 256):  # taskbar and Start menu
         save(f"Square44x44Logo.targetsize-{size}_altform-unplated.png", size)
 
 
@@ -107,7 +109,7 @@ def sdk_tool(name: str) -> str:
     root = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits" / "10" / "bin"
     found = sorted(root.glob(f"10.*/x64/{name}"))
     if not found:
-        sys.exit(f"не найден {name}: установите Windows SDK")
+        sys.exit(f"{name} not found: install the Windows SDK")
     return str(found[-1])
 
 
@@ -119,19 +121,19 @@ def main():
     (layout / "AppxManifest.xml").write_text(manifest(), encoding="utf-8")
     config = layout.parent / "priconfig.xml"
     makepri = sdk_tool("makepri.exe")
-    subprocess.run([makepri, "createconfig", "/cf", config, "/dq", "ru-RU", "/o"], check=True)
-    # всё в одном resources.pri: без этого makepri выносит крупные значки в отдельные пакеты
+    subprocess.run([makepri, "createconfig", "/cf", config, "/dq", "en-US", "/o"], check=True)
+    # keep everything in one resources.pri: otherwise makepri moves large icons into separate packages
     config.write_bytes(re.sub(rb"<packaging>.*?</packaging>", b"", config.read_bytes(), flags=re.S))
-    # индексируем только Assets: в папке программы полно посторонних файлов
+    # index only Assets: the program folder is full of unrelated files
     pri_root = layout.parent / "pri-root"
     shutil.copytree(layout / "Assets", pri_root / "Assets")
     subprocess.run([makepri, "new", "/pr", pri_root, "/cf", config, "/mn", layout / "AppxManifest.xml",
                     "/of", layout / "resources.pri", "/o"], check=True)
     if list(layout.glob("resources.*.pri")):
-        sys.exit("makepri разбил ресурсы на несколько файлов")
+        sys.exit("makepri split the resources into several files")
     subprocess.run([sdk_tool("makeappx.exe"), "pack", "/d", layout, "/p", msix, "/o"],
                    check=True, stdout=subprocess.DEVNULL)
-    print(f"{msix}: {msix.stat().st_size / 1e6:.1f} МБ")
+    print(f"{msix}: {msix.stat().st_size / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":
