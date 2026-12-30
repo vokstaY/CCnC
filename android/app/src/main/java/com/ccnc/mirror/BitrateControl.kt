@@ -48,7 +48,7 @@ class BitrateControl(private val max: Int) {
     companion object {
         private const val MIN_BIT_RATE = 800_000
         private const val WINDOW_MS = 500L
-        private const val CALM_MS = 5_000L
-        private const val RAISE_EVERY_MS = 2_000L
+        private const val CALM_MS = 3_000L
+        private const val RAISE_EVERY_MS = 1_000L
     }
 }
