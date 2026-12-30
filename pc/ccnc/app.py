@@ -142,6 +142,8 @@ class DiscoveryWorker(QObject):
         def run():
             try:
                 self.found.emit(discover(1.0, tuple(extra_hosts)))
+            except RuntimeError:
+                pass  # the program was closed during the search, and this object is already gone
             finally:
                 self._busy = False
 
