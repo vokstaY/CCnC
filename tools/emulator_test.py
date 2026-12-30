@@ -80,7 +80,7 @@ def wait(what: str, condition, timeout: float = 60, each=None):
 
 
 def connect() -> tuple[StreamClient, dict]:
-    got = {"asked": False, "name": None, "frames": 0, "error": None, "size": None, "sound": 0}
+    got = {"asked": False, "name": None, "frames": 0, "error": None, "size": None, "sound": 0, "opus": 0}
     c = StreamClient("127.0.0.1", pc_name="CI computer")
     c.awaiting_approval.connect(lambda: got.update(asked=True))
     c.connected.connect(lambda name, audio: got.update(name=name))
@@ -90,10 +90,11 @@ def connect() -> tuple[StreamClient, dict]:
 
     def count(packet: bytes) -> bytes:
         pcm = decode(packet)
-        got["sound"] += len(pcm)
+        got["opus"] += len(pcm)
         return pcm
 
     c._opus.decode = count
+    c.audio.feed = lambda pcm: got.update(sound=got["sound"] + len(pcm))
     c.start()
     return c, got
 
@@ -137,6 +138,9 @@ def main():
         assert got["error"] is None and got["name"], got
         wait("sound and the phone's numbers arrive", lambda: (got["sound"] > 48000 and c.phone_stats) or got["error"])
         assert got["error"] is None, got
+        # The Android 10 emulator has no Opus encoder: there we check that plain sound is sent instead.
+        if int(adb("shell", "getprop", "ro.build.version.sdk")) > 29:
+            assert got["opus"], got
         print(got, c.phone_stats, flush=True)
     finally:
         c.stop()
