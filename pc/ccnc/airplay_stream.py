@@ -131,6 +131,8 @@ class AirPlayStream(QObject):
             "-vrtp", f"config-interval=-1 mtu=16000 ! udpsink host=127.0.0.1 port={self.video_port} sync=false",
             "-artp", f"pt=96 ! udpsink host=127.0.0.1 port={self.audio_port} sync=false",
             "-vsync", "no",
+            # UxPlay по умолчанию просит у iPhone не больше 30 к/с; разрешаем 60
+            "-fps", "60",
         ]
 
     def start(self):
