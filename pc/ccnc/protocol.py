@@ -3,7 +3,8 @@ import socket
 import struct
 
 MAGIC = b"CCNC"
-VERSION = 1
+VERSION = 2
+PEER_KEY_BYTES = 16
 STREAM_PORT = 27183
 DISCOVERY_PORT = 27184
 
@@ -38,9 +39,10 @@ def recv_exact(sock: socket.socket, n: int) -> bytes:
     return bytes(buf)
 
 
-def build_hello(name: str) -> bytes:
+def build_hello(name: str, peer_key: bytes) -> bytes:
+    """peer_key — постоянный ключ этого ПК: по нему телефон узнаёт, что его уже разрешили."""
     raw = name.encode("utf-8")[:200]
-    return MAGIC + struct.pack(">BH", VERSION, len(raw)) + raw
+    return MAGIC + struct.pack(">BH", VERSION, len(raw)) + raw + peer_key
 
 
 def read_hello(sock: socket.socket) -> tuple[str, int]:

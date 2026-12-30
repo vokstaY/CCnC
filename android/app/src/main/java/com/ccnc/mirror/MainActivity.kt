@@ -8,16 +8,17 @@ import android.content.res.Configuration
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
-import android.text.Html
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.ForegroundColorSpan
+import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.Switch
@@ -57,6 +58,13 @@ class MainActivity : Activity() {
         audio.isChecked = prefs.getBoolean("audio", true)
         quality.check(if (prefs.getInt("maxSide", 1920) >= 1920) R.id.q1080 else R.id.q720)
         showResolutions()
+        if (resources.configuration.fontScale > 1.15f) { // крупный шрифт: подпись над переключателем
+            val row = findViewById<LinearLayout>(R.id.quality_row)
+            row.orientation = LinearLayout.VERTICAL
+            row.gravity = Gravity.START
+            findViewById<View>(R.id.quality_label).layoutParams =
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
         audio.setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("audio", checked).apply() }
         quality.setOnCheckedChangeListener { _, id ->
             prefs.edit().putInt("maxSide", if (id == R.id.q1080) 1920 else 1280).apply()
@@ -64,7 +72,7 @@ class MainActivity : Activity() {
         }
 
         help.setOnClickListener {
-            helpOpen = true
+            if (helpOpen) StreamService.forgetPeers(this) else helpOpen = true
             render(StreamService.state)
         }
         toggle.setOnClickListener {
@@ -144,11 +152,8 @@ class MainActivity : Activity() {
         b.text = text
     }
 
-    /** Строка из ресурсов с <b>; подставляемое имя экранируется. */
-    private fun rich(id: Int, arg: String): CharSequence {
-        val html = Html.toHtml(android.text.SpannedString(getText(id)), Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE)
-        return Html.fromHtml(html.replace("%1\$s", TextUtils.htmlEncode(arg)), Html.FROM_HTML_MODE_COMPACT).trim()
-    }
+    /** Строка из ресурсов с выделением; ^1 заменяется на arg как обычный текст. */
+    private fun rich(id: Int, arg: String): CharSequence = TextUtils.expandTemplate(getText(id), arg)
 
     override fun onResume() {
         super.onResume()
@@ -171,7 +176,10 @@ class MainActivity : Activity() {
     private fun render(state: StreamService.State) {
         if (state !is StreamService.State.Waiting) helpOpen = false
         settings.visibility = if (isRunning()) View.GONE else View.VISIBLE
-        help.visibility = if (state is StreamService.State.Waiting && !helpOpen) View.VISIBLE else View.GONE
+        // Ссылка открывает справку, а в открытой справке предлагает забыть разрешённые компьютеры.
+        val linkUseful = !helpOpen || StreamService.allowedPeers(this).isNotEmpty()
+        help.visibility = if (state is StreamService.State.Waiting && linkUseful) View.VISIBLE else View.GONE
+        help.setText(if (helpOpen) R.string.forget_link else R.string.help_link)
         deny.visibility = if (state is StreamService.State.Confirm) View.VISIBLE else View.GONE
         setBarIcons(darkStatusIcons = state is StreamService.State.Streaming)
 

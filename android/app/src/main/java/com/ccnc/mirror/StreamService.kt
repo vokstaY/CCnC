@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import java.net.InetSocketAddress
@@ -45,6 +46,11 @@ class StreamService : Service() {
     private var audio: AudioCapture? = null
     @Volatile
     private var session: ClientSession? = null
+    @Volatile
+    private var pending: ClientSession? = null  // ПК, о котором спрашиваем пользователя
+    private var requestId = 0
+    private val confirmTimeout = Runnable { pending?.let { answer(it, false) } }
+    private val rejectedUntil = HashMap<String, Long>()  // адрес ПК -> когда можно спросить снова
     private var serverSocket: ServerSocket? = null
     private var discovery: DiscoveryResponder? = null
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -89,6 +95,13 @@ class StreamService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_ALLOW || intent?.action == ACTION_DENY) {
+            val id = intent.getIntExtra(EXTRA_REQUEST_ID, 0)
+            val allow = intent.action == ACTION_ALLOW
+            control.post { pending?.let { if (id == requestId) answer(it, allow) } }
+            if (projection == null) stopSelf()
             return START_NOT_STICKY
         }
         if (intent?.action != ACTION_START || projection != null) return START_NOT_STICKY
@@ -142,7 +155,7 @@ class StreamService : Service() {
             wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ccnc")
                 .apply { setReferenceCounted(false); acquire() }
 
-            discovery = DiscoveryResponder(deviceName) { session != null }.also { it.start() }
+            discovery = DiscoveryResponder(deviceName) { session != null || pending != null }.also { it.start() }
             Thread({ acceptLoop() }, "ccnc-server").start()
             setState(State.Waiting(NetUtil.localIpv4Addresses()))
         } catch (e: Exception) {
@@ -166,7 +179,7 @@ class StreamService : Service() {
                     socket.close()
                     continue
                 }
-                control.post { startSession(s) }
+                control.post { requestSession(s) }
             }
         } catch (e: Exception) {
             if (serverSocket?.isClosed != true) {
@@ -178,16 +191,54 @@ class StreamService : Service() {
         }
     }
 
+    /** Знакомый ПК подключаем сразу, о новом спрашиваем пользователя. */
+    private fun requestSession(s: ClientSession) {
+        val blocked = (rejectedUntil[s.address] ?: 0) > SystemClock.elapsedRealtime()
+        if (session != null || pending != null || virtualDisplay == null || s.isClosed || blocked) {
+            // Уже идёт трансляция на другой ПК или этому только что отказали.
+            s.close()
+            return
+        }
+        s.watchDisconnect()
+        val key = s.peerKey
+        if (key != null && key in allowedPeers(this)) {
+            startSession(s)
+            return
+        }
+        pending = s
+        requestId++
+        control.postDelayed(confirmTimeout, CONFIRM_TIMEOUT_MS)
+        setState(State.Confirm(s.peerName)) { allow -> control.post { answer(s, allow) } }
+        getSystemService(NotificationManager::class.java).notify(CONFIRM_NOTIFICATION_ID, buildQuestion(s))
+    }
+
+    private fun answer(s: ClientSession, allow: Boolean) {
+        if (pending !== s) return
+        clearPending()
+        if (allow && !s.isClosed) {
+            s.peerKey?.let { rememberPeer(this, it) }
+            startSession(s)
+        } else {
+            if (!allow) rejectedUntil[s.address] = SystemClock.elapsedRealtime() + REJECT_PAUSE_MS
+            s.close()
+            setState(State.Waiting(NetUtil.localIpv4Addresses()))
+        }
+    }
+
+    private fun clearPending() {
+        pending = null
+        control.removeCallbacks(confirmTimeout)
+        getSystemService(NotificationManager::class.java).cancel(CONFIRM_NOTIFICATION_ID)
+    }
+
     private fun startSession(s: ClientSession) {
         val vd = virtualDisplay
-        if (session != null || vd == null || s.isClosed) {
-            // Уже идёт трансляция на другой ПК — новое подключение отклоняем.
+        if (vd == null) {
             s.close()
             return
         }
         session = s
         s.sendHello(deviceName, if (audioEnabled) Protocol.FLAG_AUDIO else 0)
-        s.watchDisconnect()
 
         val size = captureSize()
         currentSize = size
@@ -215,6 +266,11 @@ class StreamService : Service() {
     }
 
     private fun onSessionClosed(s: ClientSession) {
+        if (pending === s) {  // ПК передумал, пока мы спрашивали
+            clearPending()
+            setState(State.Waiting(NetUtil.localIpv4Addresses()))
+            return
+        }
         if (session !== s) return
         audio?.stop()
         audio = null
@@ -244,6 +300,7 @@ class StreamService : Service() {
                 getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
             } catch (_: Exception) {
             }
+            pending?.let { clearPending(); it.close() }
             session?.let { onSessionClosed(it); it.close() }
             try { serverSocket?.close() } catch (_: Exception) {}
             discovery?.shutdown()
@@ -263,7 +320,8 @@ class StreamService : Service() {
         super.onDestroy()
     }
 
-    private fun setState(s: State) {
+    /** [onAnswer] нужен только для [State.Confirm]: ответ относится именно к этому ПК. */
+    private fun setState(s: State, onAnswer: ((Boolean) -> Unit)? = null) {
         state = s
         val text = when (s) {
             is State.Waiting -> "Ждём компьютер. Откройте на нём CCnC."
@@ -275,12 +333,41 @@ class StreamService : Service() {
         if (text != null && projection != null) {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
         }
-        mainHandler.post { listener?.invoke(s) }
+        mainHandler.post {
+            StreamService.onAnswer = onAnswer
+            listener?.invoke(s)
+        }
     }
 
     private fun createChannel() {
         val channel = NotificationChannel(CHANNEL_ID, "Трансляция", NotificationManager.IMPORTANCE_LOW)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        // Отдельный канал: вопрос о новом ПК должен всплывать поверх других приложений.
+        val questions = NotificationChannel(
+            CONFIRM_CHANNEL_ID, "Запросы на подключение", NotificationManager.IMPORTANCE_HIGH
+        )
+        getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(channel, questions))
+    }
+
+    private fun buildQuestion(s: ClientSession): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        fun action(title: String, code: Int, name: String): Notification.Action {
+            val i = Intent(this, StreamService::class.java).setAction(name).putExtra(EXTRA_REQUEST_ID, requestId)
+            val pi = PendingIntent.getService(
+                this, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            return Notification.Action.Builder(null, title, pi).build()
+        }
+        return Notification.Builder(this, CONFIRM_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Разрешить этому ПК?")
+            .setContentText("«${s.peerName}» (${s.address}) увидит экран телефона")
+            .setContentIntent(open)
+            .setTimeoutAfter(CONFIRM_TIMEOUT_MS)
+            .addAction(action("Не разрешать", 2, ACTION_DENY))
+            .addAction(action("Разрешить", 3, ACTION_ALLOW))
+            .build()
     }
 
     private fun buildNotification(text: String): Notification {
@@ -305,6 +392,16 @@ class StreamService : Service() {
         private const val CHANNEL_ID = "stream"
         private const val NOTIFICATION_ID = 1
 
+        private const val CONFIRM_CHANNEL_ID = "confirm"
+        private const val CONFIRM_NOTIFICATION_ID = 2
+        private const val CONFIRM_TIMEOUT_MS = 60_000L
+        private const val REJECT_PAUSE_MS = 30_000L
+        private const val PEERS_KEY = "allowedPeers"
+
+        const val ACTION_ALLOW = "com.ccnc.mirror.ALLOW"
+        const val ACTION_DENY = "com.ccnc.mirror.DENY"
+        private const val EXTRA_REQUEST_ID = "request"
+
         const val ACTION_START = "com.ccnc.mirror.START"
         const val ACTION_STOP = "com.ccnc.mirror.STOP"
         const val EXTRA_RESULT_CODE = "code"
@@ -318,12 +415,24 @@ class StreamService : Service() {
         var state: State = State.Idle
             private set
 
-        /** Ответ человека на State.Confirm: true — разрешить. Вызывается в главном потоке. */
+        /** Слушатель для экрана приложения; вызывается в главном потоке. */
+        var listener: ((State) -> Unit)? = null
+
+        /** Ответ на [State.Confirm]; вызывать из главного потока. */
         @Volatile
         var onAnswer: ((Boolean) -> Unit)? = null
 
-        /** Слушатель для экрана приложения; вызывается в главном потоке. */
-        var listener: ((State) -> Unit)? = null
+        private fun peers(context: Context) = context.getSharedPreferences("peers", Context.MODE_PRIVATE)
+
+        /** Ключи ПК, которые подключаются без вопроса. */
+        fun allowedPeers(context: Context): Set<String> =
+            peers(context).getStringSet(PEERS_KEY, null).orEmpty()
+
+        private fun rememberPeer(context: Context, key: String) =
+            peers(context).edit().putStringSet(PEERS_KEY, allowedPeers(context) + key).apply()
+
+        /** После этого CCnC снова спросит о каждом ПК. */
+        fun forgetPeers(context: Context) = peers(context).edit().clear().apply()
 
         fun start(context: Context, resultCode: Int, data: Intent, audio: Boolean, maxSide: Int) {
             val i = Intent(context, StreamService::class.java)

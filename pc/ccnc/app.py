@@ -650,6 +650,7 @@ class MainWindow(QMainWindow):
 
         c = StreamClient(host, port)
         c.audio.volume = self.volume.value() / 100
+        c.awaiting_approval.connect(lambda: self.video.clear("Нажмите «Разрешить» на телефоне"))
         c.connected.connect(self._on_connected)
         c.frame_ready.connect(self._on_frame)
         c.stats.connect(self._on_stats)
@@ -662,7 +663,7 @@ class MainWindow(QMainWindow):
         if self.client is not None:
             c = self.client
             self.client = None
-            for sig in (c.connected, c.frame_ready, c.stats, c.failed, c.disconnected):
+            for sig in (c.awaiting_approval, c.connected, c.frame_ready, c.stats, c.failed, c.disconnected):
                 try:
                     sig.disconnect()
                 except (RuntimeError, TypeError):
