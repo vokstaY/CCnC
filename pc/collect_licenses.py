@@ -26,7 +26,11 @@ def is_license(path) -> bool:
 def main():
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
-    lines = ["Сторонние компоненты CCnC для Windows", "=" * 38, ""]
+    shutil.copy(HERE.parent / "LICENSE", out / "CCnC-LICENSE.txt")
+    lines = [
+        "CCnC: GPL-3.0 (CCnC-LICENSE.txt), исходный код: https://github.com/vokstaY/CCnC", "",
+        "Сторонние компоненты CCnC для Windows", "=" * 38, "",
+    ]
     for name in PACKAGES:
         dist = distribution(name)
         meta = dist.metadata

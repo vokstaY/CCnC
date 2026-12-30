@@ -67,14 +67,13 @@ EXE для Windows: `cd pc && pyinstaller --noconfirm ccnc.spec` (без лиш�
 и выполните `bash pc/airplay/build_uxplay.sh pc/uxplay`. На Linux можно поставить `uxplay` из репозитория дистрибутива,
 CCnC найдёт его в `PATH`. Свой путь: переменная `CCNC_UXPLAY`, дополнительные ключи uxplay: `CCNC_UXPLAY_ARGS`.
 
-## Лицензии
+## Лицензия
 
-В сборке для Windows лежат лицензии всех компонентов: `licenses/THIRD-PARTY.txt` и `uxplay/licenses/`.
+CCnC распространяется под [GNU GPL версии 3](LICENSE): код можно использовать, менять и распространять, но изменённые версии
+тоже должны быть открыты под GPL-3.0. Гарантий нет.
 
-- **UxPlay** под GPL-3.0. CCnC запускает его отдельной программой и не линкуется с ним, поэтому код CCnC остаётся под своей лицензией.
-- **Qt/PySide6** под LGPL-3.0, **FFmpeg** под LGPL-2.1. Они лежат отдельными DLL, их можно заменить.
-- FFmpeg для `CCnC.exe` собирается только с декодером H.264 (`pc/ffmpeg/`). В готовом пакете PyAV с PyPI есть x264 и x265 под GPL,
-  поэтому EXE, собранный с ним у себя, распространять с закрытым кодом нельзя.
+Лицензии сторонних компонентов лежат в сборке для Windows (`licenses/THIRD-PARTY.txt` и `uxplay/licenses/`):
+UxPlay под GPL-3.0, Qt/PySide6 под LGPL-3.0, FFmpeg под LGPL-2.1. FFmpeg для `CCnC.exe` собирается только с декодером H.264 (`pc/ffmpeg/`).
 
 Как выпустить новую версию и подписать APK: [docs/release.md](docs/release.md). Политика конфиденциальности: [docs/privacy.md](docs/privacy.md).
 
