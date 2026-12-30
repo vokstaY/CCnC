@@ -211,9 +211,17 @@ class MainActivity : Activity() {
                 title.setText(R.string.live_title)
                 details.text = listOfNotNull(
                     getString(R.string.live_text),
+                    // С Android 15 система сама останавливает показ при блокировке.
+                    if (Build.VERSION.SDK_INT >= 35) getString(R.string.live_lock) else null,
                     if (audio.isChecked) getString(R.string.live_audio) else null,
                 ).joinToString("\n\n")
                 setMainButton(R.string.finish, R.drawable.btn_strong, R.color.bg)
+            }
+            StreamService.State.Locked -> {
+                stage.mode = Mode.IDLE
+                title.setText(R.string.locked_title)
+                details.setText(R.string.locked_text)
+                setMainButton(R.string.start, R.drawable.btn_primary, R.color.on_teal)
             }
             is StreamService.State.Error -> {
                 stage.mode = Mode.ERROR

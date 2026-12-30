@@ -91,6 +91,13 @@ class ClientSession(
         send(Protocol.TYPE_VIDEO_SIZE, 0, b, 8)
     }
 
+    /** Сообщает ПК причину конца трансляции. Не ждёт дольше [timeoutMs], если сеть стоит. */
+    fun sendEnd(reason: Int, timeoutMs: Long = 500) {
+        val t = Thread({ send(Protocol.TYPE_END, 0, byteArrayOf(reason.toByte()), 1) }, "ccnc-end")
+        t.start()
+        try { t.join(timeoutMs) } catch (_: InterruptedException) {}
+    }
+
     /** Ждёт, пока ПК закроет соединение (ПК ничего не шлёт после приветствия). */
     fun watchDisconnect() {
         Thread({

@@ -27,7 +27,12 @@
     <string name="live_title">Ваш экран на\u00A0компьютере</string>
     <string name="live_text">Там видно всё, что вы открываете, и уведомления тоже.</string>
     <string name="live_audio">Звук играет и на телефоне. Если мешает, убавьте громкость здесь.</string>
+    <string name="live_lock">Экран не погаснет сам. Не блокируйте телефон, иначе Android остановит показ.</string>
     <string name="finish">Закончить</string>
+
+    <string name="locked_title">Показ остановлен</string>
+    <string name="locked_text">Телефон заблокировался, а Android в этот момент останавливает показ экрана. Начните трансляцию снова.</string>
+    <string name="locked_notice">Телефон заблокировался. Нажмите, чтобы начать снова.</string>
 
     <string name="error_title">Не получилось начать трансляцию</string>
     <string name="retry">Попробовать снова</string>

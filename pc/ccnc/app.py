@@ -15,7 +15,7 @@ from . import __version__
 from . import airplay
 from .discovery import Device, discover
 from .icon import app_icon
-from .protocol import STREAM_PORT
+from .protocol import END_LOCKED, STREAM_PORT
 from .stream import StreamClient
 from .ui import DARK, FONT, LIGHT, ArcStage, ComboBox, ElidedLabel, IconButton, PageScroll, PhoneGlyph, SplitPage, load_fonts, style
 
@@ -23,6 +23,8 @@ APP_TITLE = "CCnC"
 HOME_SIZE = (880, 600)
 SCREEN_GAP = 16  # отступ окна показа от краёв экрана
 ANDROID, IPHONE = 0, 1
+LOCKED_TEXT = ("Телефон заблокирован, поэтому Android остановил показ. "
+               "Разблокируйте его и начните трансляцию снова.")
 
 
 def keep_inside(rect: QRect, area: QRect) -> QPoint:
@@ -746,9 +748,10 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str):
         was_live = self.video.frame_size() is not None
+        locked = self.client is not None and self.client.end_reason == END_LOCKED
         self._leave_viewer()
-        if was_live:  # связь прервалась во время показа, а не при подключении
-            self._show_ended()
+        if was_live or locked:  # связь прервалась во время показа, а не при подключении
+            self._show_ended(locked)
             return
         self.failed_text.setText(message)
         self.android.setCurrentWidget(self.failed_page)
@@ -765,12 +768,13 @@ class MainWindow(QMainWindow):
         self.disconnect_phone()
         self._restore_home_window()
 
-    def _show_ended(self):
+    def _show_ended(self, locked: bool = False):
         self._devices = []  # телефон мог закончить трансляцию: ищем заново
-        self.notice.setText("Трансляция закончилась.")
+        self.notice.setText(LOCKED_TEXT if locked else "Трансляция закончилась.")
         self.notice.show()
         self._refresh_android()
-        QTimer.singleShot(10000, self.notice.hide)
+        if not locked:  # как продолжить после блокировки, должно быть видно, пока телефон не вернётся
+            QTimer.singleShot(10000, self.notice.hide)
 
     # ---------- звук и экран ----------
     def _toggle_mute(self):

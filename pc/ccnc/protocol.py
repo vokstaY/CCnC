@@ -15,6 +15,9 @@ TYPE_VIDEO_FRAME = 2
 TYPE_VIDEO_KEYFRAME = 3
 TYPE_AUDIO_PCM = 4
 TYPE_VIDEO_SIZE = 5
+TYPE_END = 6  # телефон закончил трансляцию: u8 причина
+
+END_LOCKED = 1  # телефон заблокировали, и Android остановил показ
 
 AUDIO_SAMPLE_RATE = 48000
 AUDIO_CHANNELS = 2

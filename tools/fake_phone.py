@@ -2,6 +2,8 @@
 
 Запуск:  python tools/fake_phone.py
 CCNC_FAKE_DELAY=2 — ответить через 2 с, CCNC_FAKE_REJECT=1 — отказать («Не разрешать»).
+CCNC_FAKE_BURST=1 — 90 кадров разом (сеть «отвисла»), затем экран неподвижен: идёт только звук.
+CCNC_FAKE_LOCK=1 — в конце сообщить, что телефон заблокировали.
 Отвечает на поиск, шлёт тестовую картинку H.264 и тон 440 Гц.
 """
 import math
@@ -21,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pc"))
 from ccnc import protocol as P  # noqa: E402
 
 NAME = "Тестовый телефон"
+BURST_FRAMES = 90
 
 
 def discovery_responder():
@@ -72,9 +75,10 @@ def serve(conn, frames_limit=None):
     enc = av.CodecContext.create("libx264", "w")
     enc.width, enc.height, enc.pix_fmt = w, h, "yuv420p"
     enc.time_base = Fraction(1, 30)
-    enc.options = {"tune": "zerolatency", "preset": "ultrafast", "g": "60"}
+    enc.options = {"tune": "zerolatency", "preset": "ultrafast", "g": "1000" if os.environ.get("CCNC_FAKE_BURST") else "60"}
     send(conn, lock, P.TYPE_VIDEO_SIZE, 0, struct.pack(">ii", w, h))
     i = 0
+    burst = [] if os.environ.get("CCNC_FAKE_BURST") else None
     try:
         while frames_limit is None or i < frames_limit:
             img = np.zeros((h, w, 3), np.uint8)
@@ -85,9 +89,21 @@ def serve(conn, frames_limit=None):
             frame.pts = i
             for pkt in enc.encode(frame):
                 t = P.TYPE_VIDEO_KEYFRAME if pkt.is_keyframe else P.TYPE_VIDEO_FRAME
-                send(conn, lock, t, i, bytes(pkt))
+                if burst is None:
+                    send(conn, lock, t, i, bytes(pkt))
+                else:
+                    burst.append(P.PACKET_HEADER.pack(t, i, pkt.size) + bytes(pkt))
             i += 1
+            if burst is not None:
+                if i < BURST_FRAMES:
+                    continue
+                with lock:
+                    conn.sendall(b"".join(burst))
+                time.sleep(60)
+                break
             time.sleep(1 / 30)
+        if os.environ.get("CCNC_FAKE_LOCK"):
+            send(conn, lock, P.TYPE_END, 0, bytes([P.END_LOCKED]))
     except OSError:
         pass
     stop.set()
