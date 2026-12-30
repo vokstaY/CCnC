@@ -2,6 +2,7 @@ package com.ccnc.mirror
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -19,6 +20,8 @@ class MainActivity : Activity() {
     private lateinit var toggle: Button
     private lateinit var audio: CheckBox
     private lateinit var quality: RadioGroup
+
+    private var question: AlertDialog? = null
 
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
 
@@ -52,14 +55,18 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         StreamService.listener = null
+        question?.dismiss()
+        question = null
     }
 
     private fun isRunning(): Boolean = when (StreamService.state) {
-        is StreamService.State.Waiting, is StreamService.State.Streaming -> true
+        is StreamService.State.Waiting, is StreamService.State.Confirm, is StreamService.State.Streaming -> true
         else -> false
     }
 
     private fun render(state: StreamService.State) {
+        question?.dismiss()
+        question = null
         val running = isRunning()
         toggle.text = if (running) "Остановить" else "Начать трансляцию"
         toggle.setBackgroundResource(if (running) R.drawable.btn_stop else R.drawable.btn_start)
@@ -75,6 +82,17 @@ class MainActivity : Activity() {
                 status.text = "Ждём подключения ПК"
                 val ips = state.ips.joinToString(", ").ifEmpty { "нет сети" }
                 details.text = "Откройте CCnC на ПК — телефон появится в списке.\nIP телефона: $ips"
+            }
+            is StreamService.State.Confirm -> {
+                status.text = "Разрешить этому ПК?"
+                details.text = "«${state.peer}» хочет показать экран телефона."
+                question = AlertDialog.Builder(this)
+                    .setTitle("Разрешить этому ПК?")
+                    .setMessage("«${state.peer}» увидит экран телефона. В следующий раз CCnC не спросит об этом ПК.")
+                    .setPositiveButton("Разрешить") { _, _ -> StreamService.onAnswer?.invoke(true) }
+                    .setNegativeButton("Не разрешать") { _, _ -> StreamService.onAnswer?.invoke(false) }
+                    .setCancelable(false)
+                    .show()
             }
             is StreamService.State.Streaming -> {
                 status.text = "Идёт трансляция"

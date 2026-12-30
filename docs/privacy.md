@@ -11,7 +11,7 @@
 | Изображение экрана телефона, включая уведомления и всё, что на нём видно | Показать его на компьютере | Только на подключённый компьютер, по вашей локальной сети или кабелю |
 | Звук, который играют приложения на телефоне. Микрофон не записывается | Воспроизвести его на компьютере | Туда же |
 | Имена и IP-адреса телефона и компьютера | Найти друг друга в сети | Только устройствам в вашей локальной сети |
-| Настройки: качество, звук, последний IP, выбранная сеть | Не спрашивать каждый раз | Хранятся на вашем устройстве |
+| Настройки: качество, звук, последний IP, выбранная сеть, случайный ключ компьютера и список разрешённых компьютеров | Не спрашивать каждый раз | Хранятся на вашем устройстве |
 
 CCnC не сохраняет трансляцию в файл: кадры и звук находятся только в памяти, пока идёт показ. Разработчик не получает ничего из перечисленного.
 
@@ -20,7 +20,7 @@ Android называет разрешение на захват звука пр�
 ## О чём важно знать
 
 - Трансляция начинается, только когда вы нажмёте кнопку и подтвердите запрос Android. Остановить её можно в приложении или в уведомлении.
-- Соединение между телефоном с Android и компьютером **не шифруется**. Пока трансляция включена, к ней может подключиться любой компьютер с CCnC в той же сети. Не включайте её в общественных и чужих сетях.
+- Соединение между телефоном с Android и компьютером **не шифруется**. Новый компьютер подключится, только если вы нажмёте «Разрешить» на телефоне, но тот, кто следит за сетью, может перехватить саму трансляцию. Не включайте её в общественных и чужих сетях.
 - В версии для Windows с приёмом экрана iPhone есть кнопка «Журнал». Она копирует в буфер обмена имя компьютера, сетевые адреса и журнал приёма. CCnC никуда их не отправляет, решаете вы.
 
 ## Удаление данных
@@ -50,7 +50,7 @@ Effective 30 December 2026. Covers the CCnC (CastCastandCast) app for Android an
 | Your phone's screen, including notifications and anything else visible | To show it on the computer | Only to the connected computer, over your local network or cable |
 | Sound played by apps on the phone. The microphone is not recorded | To play it on the computer | Same |
 | Names and IP addresses of the phone and the computer | To find each other on the network | Only to devices on your local network |
-| Settings: quality, sound, last IP, chosen network | So you don't have to enter them again | Stored on your device |
+| Settings: quality, sound, last IP, chosen network, a random key of the computer and the list of allowed computers | So you don't have to enter them again | Stored on your device |
 
 CCnC never saves the stream to a file: video and sound exist only in memory while they are being shown. The developer receives none of the above.
 
@@ -59,7 +59,7 @@ Android calls the permission for capturing app sound "Record audio". Without it,
 ## Good to know
 
 - Casting starts only after you press the button and accept Android's prompt. You can stop it in the app or from the notification.
-- The connection between an Android phone and the computer is **not encrypted**. While casting is on, any computer running CCnC on the same network can connect to it. Do not use it on public networks or networks you don't trust.
+- The connection between an Android phone and the computer is **not encrypted**. A new computer can connect only after you tap Allow on the phone, but someone monitoring the network could intercept the stream itself. Do not use it on public networks or networks you don't trust.
 - The Windows version that can receive an iPhone screen has a log button («Журнал»). It copies the computer name, network addresses and the receiver log to the clipboard. CCnC does not send them anywhere; that is up to you.
 
 ## Deleting data
