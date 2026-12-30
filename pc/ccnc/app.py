@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, QPoint, QRect, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton,
-    QScrollArea, QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QSizePolicy, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import __version__
@@ -17,11 +17,19 @@ from .discovery import Device, discover
 from .icon import app_icon
 from .protocol import STREAM_PORT
 from .stream import StreamClient
-from .ui import DARK, FONT, LIGHT, ArcStage, ComboBox, ElidedLabel, IconButton, PhoneGlyph, load_fonts, style
+from .ui import DARK, FONT, LIGHT, ArcStage, ComboBox, ElidedLabel, IconButton, PageScroll, PhoneGlyph, SplitPage, load_fonts, style
 
 APP_TITLE = "CCnC"
 HOME_SIZE = (880, 600)
+SCREEN_GAP = 16  # отступ окна показа от краёв экрана
 ANDROID, IPHONE = 0, 1
+
+
+def keep_inside(rect: QRect, area: QRect) -> QPoint:
+    """Верхний левый угол, при котором окно не выходит за рабочую область экрана."""
+    x = max(area.left(), min(rect.left(), area.right() - rect.width() + 1))
+    y = max(area.top(), min(rect.top(), area.bottom() - rect.height() + 1))
+    return QPoint(x, y)
 
 
 def label(text: str = "", name: str = "body") -> QLabel:
@@ -56,7 +64,7 @@ def text_page(*items, spacing: int = 16) -> QWidget:
     lay.addStretch(1)
     if foot:
         lay.addWidget(foot, 0, Qt.AlignmentFlag.AlignLeft)
-    return page
+    return PageScroll(page)
 
 
 def button_row(*buttons) -> QHBoxLayout:
@@ -148,6 +156,8 @@ class MainWindow(QMainWindow):
         self.client: StreamClient | None = None
         self._resized_for_video = False
         self._landscape = False
+        self._viewer_placed = False   # окно показа уже поставлено на место
+        self._home_pos: QPoint | None = None  # где стоял главный экран до показа
         self._devices: list[Device] = []
         self._missed_scans = 0
         self._last_target: tuple[str, int] | None = None
@@ -206,15 +216,9 @@ class MainWindow(QMainWindow):
 
     # ---------- главный экран ----------
     def _build_home_page(self) -> QWidget:
-        page = QWidget(objectName="home")
-        page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        lay = QHBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
         self.stage = ArcStage()
-        lay.addWidget(self.stage)
-
-        side = QVBoxLayout()
+        side_widget = QWidget()
+        side = QVBoxLayout(side_widget)
         side.setContentsMargins(44, 28, 44, 24)
         side.setSpacing(16)
         segment = QWidget(objectName="segment")
@@ -233,6 +237,7 @@ class MainWindow(QMainWindow):
         side.addWidget(segment, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.sections = QStackedWidget()
+        self.sections.setMinimumHeight(260)
         self.android = QStackedWidget()
         self.iphone = QStackedWidget()
         self._build_android_pages()
@@ -240,8 +245,7 @@ class MainWindow(QMainWindow):
         self.sections.addWidget(self.android)
         self.sections.addWidget(self.iphone)
         side.addWidget(self.sections, 1)
-        lay.addLayout(side, 1)
-        return page
+        return SplitPage(self.stage, side_widget, "home")
 
     def _build_android_pages(self):
         self.notice = label("", "step")
@@ -259,10 +263,7 @@ class MainWindow(QMainWindow):
         self.devices_layout = QVBoxLayout(self.devices_box)
         self.devices_layout.setContentsMargins(0, 0, 0, 0)
         self.devices_layout.setSpacing(10)
-        self.devices_scroll = QScrollArea()
-        self.devices_scroll.setWidgetResizable(True)
-        self.devices_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.devices_scroll.setWidget(self.devices_box)
+        self.devices_scroll = PageScroll(self.devices_box)
         self.found_page = text_page(
             self.found_title,
             self.devices_scroll,
@@ -338,6 +339,9 @@ class MainWindow(QMainWindow):
 
         self.network_combo = ComboBox()
         self.network_combo.setAccessibleName("Сеть")
+        # длинное имя сети не должно распирать окно
+        self.network_combo.setSizeAdjustPolicy(ComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.network_combo.setMinimumContentsLength(16)
         self.network_combo.activated.connect(self._network_changed)
         self.help_log_btn = button("Скопировать отчёт", self._copy_airplay_log)
         self.iphone_help = text_page(
@@ -400,7 +404,7 @@ class MainWindow(QMainWindow):
             self.devices_layout.addWidget(self._device_card(d))
         n = len(self._devices)
         self.found_title.setText("Телефон нашёлся" if n == 1 else "Выберите телефон")
-        self.devices_scroll.setFixedHeight(min(n, 2) * 98 - 10 + (40 if n > 2 else 0))
+        self.devices_scroll.setFixedHeight(0 if not n else min(n, 2) * 98 - 10 + (40 if n > 2 else 0))
 
     def _device_card(self, d: Device) -> QWidget:
         card = QWidget(objectName="card")
@@ -590,13 +594,12 @@ class MainWindow(QMainWindow):
             return  # окно занято Android-телефоном
         if not self.airplay_view:
             self.airplay_view = True
-            self._resized_for_video = False
             self.setWindowTitle(self._airplay_client)
             self.info_label.setText("")
             stream = self.airplay.stream
             err = stream.audio.error if stream else None
             self._set_sound_available(err is None, err or "")
-            self.stack.setCurrentIndex(1)
+            self._enter_viewer()
         self._on_frame(img)
 
     def _on_airplay_stats(self, text: str):
@@ -614,10 +617,10 @@ class MainWindow(QMainWindow):
 
     def _leave_airplay_view(self):
         self.airplay_view = False
+        self._remember_viewer_place()
         self._exit_fullscreen()
         self.stack.setCurrentIndex(0)
-        self.setWindowTitle(APP_TITLE)
-        self.resize(*HOME_SIZE)
+        self._restore_home_window()
         self._scan()
 
     def _disconnect_clicked(self):
@@ -641,11 +644,10 @@ class MainWindow(QMainWindow):
         self.disconnect_phone(show_page=False)
         self.settings.setValue("last_ip", host)
         self.ip_edit.setText(host)
-        self._resized_for_video = False
         self.video.clear("Подключаемся к телефону…")
         self._last_target = (host, port)
         self.info_label.setText("")
-        self.stack.setCurrentIndex(1)
+        self._enter_viewer()
         self.stack.setFocus()
 
         c = StreamClient(host, port)
@@ -691,10 +693,51 @@ class MainWindow(QMainWindow):
             self._fit_window_to(img.width(), img.height())
 
     def _fit_window_to(self, w: int, h: int):
-        screen = self.screen().availableGeometry()
-        max_w, max_h = int(screen.width() * 0.9), int(screen.height() * 0.85)
+        """Подгоняет окно под картинку; окно целиком остаётся на экране, выше панели задач."""
+        center = self._viewer_center()
+        area = (QApplication.screenAt(center) or self.screen()).availableGeometry()
+        frame = self.frameGeometry().size() - self.size()  # заголовок и рамка окна
+        bar = self.toolbar.sizeHint().height()
+        max_w = area.width() - frame.width() - 2 * SCREEN_GAP
+        max_h = area.height() - frame.height() - bar - 2 * SCREEN_GAP
         scale = min(max_w / w, max_h / h, 1.0)
-        self.resize(max(320, int(w * scale)), max(240, int(h * scale) + self.toolbar.sizeHint().height()))
+        self.resize(max(320, int(w * scale)), max(240, int(h * scale) + bar))
+        rect = self.frameGeometry()
+        rect.moveCenter(center)
+        self.move(keep_inside(rect, area))
+
+    def _viewer_center(self) -> QPoint:
+        """Где показывать: при повороте на том же месте, иначе там, где окно оставили в прошлый раз."""
+        if self._viewer_placed:
+            return self.frameGeometry().center()
+        self._viewer_placed = True
+        saved = self.settings.value("viewer_center")
+        if isinstance(saved, QPoint) and QApplication.screenAt(saved):
+            return saved
+        return self.screen().availableGeometry().center()
+
+    def _enter_viewer(self):
+        self._resized_for_video = False
+        self._viewer_placed = False
+        if self.stack.currentIndex() == 0 and not self.isMaximized():
+            self._home_pos = self.pos()
+        self.stack.setCurrentIndex(1)
+
+    def _remember_viewer_place(self):
+        if self._viewer_placed and not self.isMaximized() and not self.isFullScreen():
+            self.settings.setValue("viewer_center", self.frameGeometry().center())
+        self._viewer_placed = False
+
+    def _restore_home_window(self):
+        self.setWindowTitle(APP_TITLE)
+        if self.isMaximized():
+            return
+        self.resize(*HOME_SIZE)
+        if self._home_pos is not None:
+            rect = self.frameGeometry()
+            rect.moveTopLeft(self._home_pos)
+            area = (QApplication.screenAt(rect.center()) or self.screen()).availableGeometry()
+            self.move(keep_inside(rect, area))
 
     def _on_stats(self, text: str):
         size = self.video.frame_size()
@@ -718,9 +761,9 @@ class MainWindow(QMainWindow):
             self._show_ended()
 
     def _leave_viewer(self):
+        self._remember_viewer_place()
         self.disconnect_phone()
-        self.setWindowTitle(APP_TITLE)
-        self.resize(*HOME_SIZE)
+        self._restore_home_window()
 
     def _show_ended(self):
         self._devices = []  # телефон мог закончить трансляцию: ищем заново
@@ -773,6 +816,7 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(event)
 
     def closeEvent(self, event):
+        self._remember_viewer_place()
         self.disconnect_phone(show_page=False)
         self.airplay.stop()
         super().closeEvent(event)

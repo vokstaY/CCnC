@@ -6,9 +6,9 @@ import math
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel, QScrollArea, QSizePolicy, QWidget
 
 TEAL = "#3DDBC8"
 ON_TEAL = "#0D2421"
@@ -52,7 +52,7 @@ QLineEdit:focus, QComboBox:focus {{ border-color: {link}; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}
 QComboBox QAbstractItemView {{ background: {card}; color: {ink}; border: 1px solid {line};
     selection-background-color: {hover}; selection-color: {ink}; }}
-QScrollArea, #devices {{ background: transparent; border: none; }}
+QScrollArea, #devices, #page {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
 QScrollBar::handle:vertical {{ background: {off}; border-radius: 3px; min-height: 32px; margin-left: 2px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
@@ -99,11 +99,11 @@ def animations_enabled() -> bool:
 class ArcStage(QWidget):
     """Три дуги из иконки и квадрат-экран. Состояния: idle, search, found, error."""
 
+    WIDTH = 360
     GAP = 40  # половина разрыва буквы C, в градусах
 
     def __init__(self):
         super().__init__()
-        self.setFixedWidth(360)
         self.state = "search"
         self.background = QColor(DARK["stage"])
         self._phase = 0.0
@@ -148,8 +148,9 @@ class ArcStage(QWidget):
         p = QPainter(self)
         p.fillRect(self.rect(), self.background)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.translate(100, self.height() / 2)
-        k = 8  # масштаб иконки; дуги рисуем сразу крупно, иначе Qt искажает мелкие кривые
+        fit = self.width() / self.WIDTH  # в узком окне рисунок уменьшается вместе с полем
+        p.translate(100 * fit, self.height() / 2)
+        k = 8 * fit  # масштаб иконки; дуги рисуем сразу крупно, иначе Qt искажает мелкие кривые
         dim, grey = "#343A46", "#596070"
         outer, inner = {"idle": (dim, TEAL), "error": (dim, grey)}.get(self.state, ("#E9ECF1", TEAL))
         for i, (r, color) in enumerate(((10, inner), (19.5, outer), (29, outer))):
@@ -178,6 +179,64 @@ class ArcStage(QWidget):
             p.fillRect(QRectF(-3, -3, 6, 6), QColor(grey))
         else:
             p.fillRect(QRectF(-3, -3, 6, 6), QColor(TEAL))
+
+
+class SplitPage(QWidget):
+    """Рисунок слева, содержимое справа. Когда окно сжимают, сначала уменьшается и исчезает рисунок."""
+
+    SIDE = 480        # столько места содержимому хватает с запасом
+    MIN_STAGE = 160   # уже этого рисунок прячем
+
+    def __init__(self, stage: QWidget, side: QWidget, name: str):
+        super().__init__(objectName=name)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.stage, self.side = stage, side
+        stage.setParent(self)
+        side.setParent(self)
+
+    def _arrange(self):
+        room = min(ArcStage.WIDTH, self.width() - max(self.SIDE, self.side.minimumSizeHint().width()))
+        width = room if room >= self.MIN_STAGE else 0
+        self.stage.setVisible(width > 0)
+        self.stage.setGeometry(0, 0, width, self.height())
+        self.side.setGeometry(width, 0, self.width() - width, self.height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange()
+
+    def event(self, event):
+        if event.type() == QEvent.Type.LayoutRequest:  # содержимое сменилось: минимум окна мог измениться
+            self.updateGeometry()
+            self._arrange()
+        return super().event(event)
+
+    def minimumSizeHint(self):
+        return self.side.minimumSizeHint()
+
+    def sizeHint(self):
+        return self.side.sizeHint() + QSize(ArcStage.WIDTH, 0)
+
+
+class PageScroll(QScrollArea):
+    """Содержимое, которое в низком окне прокручивается, а в узком не обрезается по ширине."""
+
+    def __init__(self, page: QWidget):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        page.setObjectName(page.objectName() or "page")
+        self.setWidget(page)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.LayoutRequest:
+            self.updateGeometry()
+        return super().eventFilter(obj, event)
+
+    def minimumSizeHint(self):
+        bar = self.verticalScrollBar().sizeHint().width()
+        return QSize(self.widget().minimumSizeHint().width() + bar, 120)
 
 
 class PhoneGlyph(QWidget):
