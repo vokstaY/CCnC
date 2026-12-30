@@ -89,20 +89,22 @@ cp "$HERE/../licenses/"{GPL-3.0,LGPL-2.1,LGPL-3.0}.txt "$OUT/licenses/"
 # Остальное взято из MSYS2: находим пакет каждого файла, кладём его лицензии и точную версию.
 LIST="$OUT/licenses/MSYS2-PACKAGES.txt"
 echo "Библиотеки из MSYS2 (исходники: https://packages.msys2.org, https://repo.msys2.org/mingw/sources/):" > "$LIST"
+ORIGINALS=()
 for f in "$OUT"/bin/* "$OUT"/lib/gstreamer-1.0/*.dll "$OUT"/libexec/gstreamer-1.0/*.exe; do
   src="$PREFIX/${f#"$OUT"/}"
   # свои сборки (UxPlay, FFmpeg, gst-libav) описаны в README.txt
-  if [ -f "$src" ] && cmp -s "$f" "$src"; then pacman -Qqo "$src"; fi
-done | sort -u > "$WORK/packages.txt"
-[ -s "$WORK/packages.txt" ] || { echo "не удалось определить пакеты MSYS2"; exit 1; }
-while read -r pkg; do
-  LC_ALL=C pacman -Qi "$pkg" | awk -F' *: ' '/^(Name|Version|URL|Licenses)/{printf "%s%s", (n++ ? " | " : ""), $2} END{print ""}' >> "$LIST"
-  short="${pkg#"$MINGW_PACKAGE_PREFIX"-}"
-  { pacman -Qlq "$pkg" | grep "/share/licenses/.*[^/]$" || true; } | while read -r lic; do
-    mkdir -p "$OUT/licenses/$short"
-    cp "$lic" "$OUT/licenses/$short/"
-  done
-done < "$WORK/packages.txt"
+  if [ -f "$src" ] && cmp -s "$f" "$src"; then ORIGINALS+=("$src"); fi
+done
+[ "${#ORIGINALS[@]}" -gt 0 ] || { echo "не удалось определить пакеты MSYS2"; exit 1; }
+# pacman запускается медленно, поэтому спрашиваем обо всех файлах сразу
+mapfile -t PACKAGES < <(pacman -Qqo "${ORIGINALS[@]}" | sort -u)
+LC_ALL=C pacman -Qi "${PACKAGES[@]}" | awk -F' *: ' '
+  /^(Name|Version|URL|Licenses)/{printf "%s%s", (n++ ? " | " : ""), $2}
+  /^$/{if (n) print ""; n=0}' >> "$LIST"
+pacman -Ql "${PACKAGES[@]}" | { grep "/share/licenses/.*[^/]$" || true; } | while read -r pkg lic; do
+  mkdir -p "$OUT/licenses/${pkg#"$MINGW_PACKAGE_PREFIX"-}"
+  cp "$lic" "$OUT/licenses/${pkg#"$MINGW_PACKAGE_PREFIX"-}/"
+done
 cat > "$OUT/README.txt" <<TXT
 Модуль AirPlay для CCnC.
 

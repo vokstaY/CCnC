@@ -235,26 +235,30 @@ jobs:
         run: |
           python pc/msix/build_msix.py pc/package/CCnC "$env:RUNNER_TEMP/msix/layout" CCnC.msix
           if ($LASTEXITCODE -ne 0) { throw "MSIX build failed" }
-      # Устанавливаем пакет из папки (подпись не нужна) и запускаем проверку внутри него.
-      - name: MSIX self-test
+      # Устанавливаем пакет из папки (подпись не нужна) и запускаем, как из меню «Пуск»: окно должно открыться.
+      - name: MSIX launch test
+        timeout-minutes: 5
         shell: powershell
         run: |
           reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v AllowDevelopmentWithoutDevLicense /d 1
           $layout = "$env:RUNNER_TEMP\msix\layout"
           $name = ([xml](Get-Content -Encoding utf8 "$layout\AppxManifest.xml")).Package.Identity.Name
+          Write-Host "Registering $name"
           Add-AppxPackage -Register "$layout\AppxManifest.xml"
           $pkg = Get-AppxPackage -Name $name
           if (-not $pkg) { throw "package is not registered" }
-          $result = "$env:RUNNER_TEMP\msix\exit.txt"
-          $script = "$env:RUNNER_TEMP\msix\selftest.cmd"
-          Set-Content -Encoding ascii $script "@start `"`" /wait `"$layout\CCnC.exe`" --selftest`r`n@echo %ERRORLEVEL%> `"$result`""
-          Invoke-CommandInDesktopPackage -PackageFamilyName $pkg.PackageFamilyName -AppId CCnC -Command $script
-          for ($i = 0; $i -lt 60 -and -not (Test-Path $result); $i++) { Start-Sleep 1 }
-          if (-not (Test-Path $result)) { throw "self-test did not finish" }
-          Start-Sleep 1
-          $code = (Get-Content $result).Trim()
+          Write-Host "Launching $($pkg.PackageFamilyName)"
+          explorer.exe "shell:AppsFolder\$($pkg.PackageFamilyName)!CCnC"
+          $window = $null
+          for ($i = 0; $i -lt 60 -and -not $window; $i++) {
+            Start-Sleep 1
+            $window = Get-Process CCnC -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+          }
+          Get-Process CCnC -ErrorAction SilentlyContinue | Format-Table Id, Path, MainWindowTitle | Out-String | Write-Host
+          if (-not $window) { throw "CCnC window did not open" }
+          if ($window.MainWindowTitle -notlike "*CCnC*") { throw "unexpected window: $($window.MainWindowTitle)" }
+          Stop-Process -Name CCnC -Force
           Remove-AppxPackage $pkg.PackageFullName
-          if ($code -ne "0") { throw "self-test in package failed: $code" }
       - name: Zip Windows package
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
