@@ -21,7 +21,7 @@ Android называет разрешение на захват звука пр�
 
 - Трансляция начинается, только когда вы нажмёте кнопку и подтвердите запрос Android. Остановить её можно в приложении или в уведомлении.
 - Соединение между телефоном с Android и компьютером **не шифруется**. Новый компьютер подключится, только если вы нажмёте «Разрешить» на телефоне, но тот, кто следит за сетью, может перехватить саму трансляцию. Не включайте её в общественных и чужих сетях.
-- В версии для Windows с приёмом экрана iPhone есть кнопка «Журнал». Она копирует в буфер обмена имя компьютера, сетевые адреса и журнал приёма. CCnC никуда их не отправляет, решаете вы.
+- В версии для Windows с приёмом экрана iPhone есть кнопка «Скопировать отчёт». Она копирует в буфер обмена имя компьютера, сетевые адреса и журнал приёма. CCnC никуда их не отправляет, решаете вы.
 
 ## Удаление данных
 
@@ -60,7 +60,7 @@ Android calls the permission for capturing app sound "Record audio". Without it,
 
 - Casting starts only after you press the button and accept Android's prompt. You can stop it in the app or from the notification.
 - The connection between an Android phone and the computer is **not encrypted**. A new computer can connect only after you tap Allow on the phone, but someone monitoring the network could intercept the stream itself. Do not use it on public networks or networks you don't trust.
-- The Windows version that can receive an iPhone screen has a log button («Журнал»). It copies the computer name, network addresses and the receiver log to the clipboard. CCnC does not send them anywhere; that is up to you.
+- The Windows version that can receive an iPhone screen has a “Copy report” button («Скопировать отчёт»). It copies the computer name, network addresses and the receiver log to the clipboard. CCnC does not send them anywhere; that is up to you.
 
 ## Deleting data
 
