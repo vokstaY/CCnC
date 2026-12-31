@@ -3,18 +3,14 @@ on: { push: { branches: [claude/project-thread-7jio9b] } }
 jobs:
   win:
     runs-on: windows-latest
-    strategy: { fail-fast: false, matrix: { load: [0, 6], fps: [60, 120] } }
+    strategy: { fail-fast: false, matrix: { fps: [60, 120] } }
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - shell: bash
         run: |
           pip install -q -r pc/requirements.txt
-          export CCNC_MEASURE_ONLY=1 PYTHONIOENCODING=utf8 PYTHONDONTWRITEBYTECODE=1 CCNC_PHONE_FPS=${{ matrix.fps }}
-          git worktree add -q ../old b0654a5; git worktree add -q ../prev HEAD~1
-          for i in $(seq ${{ matrix.load }}); do python -c "while True: pass" & done
-          run(){ echo "=== $1 switch=$2"; CCNC_SWITCH=$2 CCNC_PC="$(cygpath -w $(realpath $1/pc))" python pc/tests/test_smooth.py | tail -1; }
-          for i in 1 2; do run ../old 0.005; run ../old 0.001; run ../prev 0.001; run . 0.005; run . 0.001; done
-          kill $(jobs -p) || true
+          export PYTHONIOENCODING=utf8 CCNC_PHONE_FPS=${{ matrix.fps }}
+          for i in 1 2; do python pc/tests/tmp_stages.py; REPAINT=1 python pc/tests/tmp_stages.py; done
+          CCNC_REFRESH_RATE=120 REPAINT=1 python pc/tests/tmp_stages.py

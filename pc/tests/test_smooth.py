@@ -76,7 +76,7 @@ def test_smooth():
     from ccnc.app import VideoView
     from ccnc.stream import StreamClient
 
-    process = subprocess.Popen([sys.executable, __file__, "phone"], stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([sys.executable, sys.argv[0], "phone"], stdout=subprocess.PIPE, text=True)
     assert process.stdout.readline().strip() == "ready"
     app = QApplication.instance() or QApplication([])
     painted = {}
