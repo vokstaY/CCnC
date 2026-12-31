@@ -113,11 +113,21 @@ class ClientSession private constructor(
         try { t.join(timeoutMs) } catch (_: InterruptedException) {}
     }
 
-    /** Waits until the PC closes the connection (the PC sends nothing after the greeting). */
-    fun watchDisconnect() {
+    /** Bits per second that the network can carry according to the PC, 0 if it sees no limit. */
+    @Volatile
+    var bitRateLimit = 0
+        private set
+
+    /** Reads the PC's messages until it closes the connection. */
+    fun watch() {
         Thread({
             try {
-                while (input.read() >= 0) { /* ignore */ }
+                while (true) {
+                    val type = input.read()
+                    if (type < 0) break
+                    val value = input.readInt()
+                    if (type == Protocol.PC_BITRATE_LIMIT) bitRateLimit = value.coerceIn(0, MAX_LIMIT_KBPS) * 1000
+                }
             } catch (_: Exception) {
             }
             close()
@@ -137,6 +147,7 @@ class ClientSession private constructor(
     }
 
     companion object {
+        private const val MAX_LIMIT_KBPS = 1_000_000
         private const val HELLO_TIMEOUT_MS = 5000
         private const val SEND_BUFFER_BYTES = 64 * 1024
         private const val DSCP_AF41 = 34  // RFC 8325: multimedia conferencing

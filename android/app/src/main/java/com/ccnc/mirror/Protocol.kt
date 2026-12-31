@@ -10,6 +10,7 @@ package com.ccnc.mirror
  * Phone -> PC (reply):     "CCNC" | u8 version | u16 nameLen | name(UTF-8) | u8 flags
  * The phone replies only after "Allow this PC?" is accepted; a refusal is a closed connection.
  * Then the phone sends packets: u8 type | i64 ptsUs | i32 len | payload
+ * The PC may send messages:     u8 type | i32 value
  *
  * Discovery: the PC sends UDP "CCNC?" to port [DISCOVERY_PORT],
  * the phone answers "CCNC!|<name>|<tcpPort>|<0/1 busy>".
@@ -31,6 +32,8 @@ object Protocol {
     const val TYPE_END = 6            // u8 reason: the phone ended the cast itself
     const val TYPE_AUDIO_OPUS = 7     // one Opus packet, 48 kHz, stereo
     const val TYPE_PHONE_STATS = 8    // see [ClientSession.sendStats]
+
+    const val PC_BITRATE_LIMIT = 1    // from the PC: the most the network can carry, kbps; 0 = no limit
 
     const val END_LOCKED = 1          // the phone was locked and Android stopped the cast
 

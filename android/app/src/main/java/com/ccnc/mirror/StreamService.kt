@@ -241,7 +241,7 @@ class StreamService : Service() {
             s.close()
             return
         }
-        s.watchDisconnect()
+        s.watch()
         val key = s.peerKey
         if (key in allowedPeers(this)) {
             startSession(s)
@@ -288,6 +288,7 @@ class StreamService : Service() {
             vd, dpi, refreshRate(), bitRate,
             sink = { type, pts, data, len -> s.send(type, pts, data, len) },
             onSize = { w, h -> s.sendSize(w, h) },
+            bitRateLimit = { s.bitRateLimit },
         )
         try {
             enc.start(size.first, size.second)

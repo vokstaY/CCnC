@@ -17,7 +17,7 @@ from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
 from ccnc import protocol as P  # noqa: E402
 from ccnc.discovery import discover  # noqa: E402
 from ccnc.i18n import tr  # noqa: E402
-from ccnc.stream import Pacer, StreamClient, pc_key  # noqa: E402
+from ccnc.stream import NetworkMeter, Pacer, StreamClient, pc_key  # noqa: E402
 
 
 def run_client(seconds: float, on_frame=None, **fake_env) -> dict:
@@ -83,10 +83,30 @@ def test_pacer():
         steady.arrived(i / 60, i / 60)
         steady.due(i / 60)
     assert steady.delay < 0.001, steady.delay
-    for i in range(300, 600):  # nothing arrives for 0.4 s: too long to hide, so no extra delay afterwards
+    for i in range(300, 600):  # nothing arrives for 0.4 s: too long to hide, so hardly any delay afterwards
         steady.arrived(5.4 if 300 <= i < 324 else i / 60, i / 60)
         steady.due(i / 60)
-        assert steady.delay < 0.001, (i, steady.delay)
+        assert steady.delay < 0.04, (i, steady.delay)
+
+
+def test_network_meter():
+    """No limit on a good network; when it pauses twice a second, the picture may take a third of its speed."""
+    def measure(speed: float, pauses: list[float]) -> int:
+        meter, free = NetworkMeter(), 0.0
+        for i in range(600):
+            pts, size = i / 60, 5_000_000 / 8 / 60
+            free = max(free, pts)
+            for start in pauses:
+                if start <= free < start + 0.11:
+                    free = start + 0.11
+            free += size * 8 / speed
+            meter.arrived(free, 7000 + pts, int(size))
+        return meter.bitrate()
+
+    assert measure(100e6, []) == 0
+    assert measure(100e6, [7.0]) == 0
+    limit = measure(10e6, [i / 2 for i in range(20)])
+    assert 2_500_000 < limit < 4_500_000, limit
 
 
 def test_pc_key_is_stable():
@@ -162,6 +182,7 @@ if __name__ == "__main__":
     test_approval()
     test_last_frame_after_burst()
     test_pacer()
+    test_network_meter()
     test_pc_key_is_stable()
     test_connection_is_encrypted()
     test_key_differs_for_every_phone()

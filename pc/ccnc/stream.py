@@ -1,9 +1,11 @@
 """Connects to the phone, decodes H.264 and plays sound."""
 import collections
+import itertools
 import queue
 import secrets
 import socket
 import ssl
+import statistics
 import threading
 import time
 
@@ -148,7 +150,7 @@ class Pacer:
     Times come from perf_counter(): on Windows monotonic() moves in steps of 16 ms, a whole frame.
     """
 
-    MAX_DELAY = 0.1    # s
+    MAX_DELAY = 0.13   # s; a phone that looks for other Wi-Fi networks is silent for 0.1 to 0.125 s
     WINDOW = 4.0       # how long we remember the trips, s
 
     def __init__(self):
@@ -176,7 +178,7 @@ class Pacer:
         # A hiccup longer than MAX_DELAY cannot be hidden, so it does not count: it must not slow down what follows.
         trips = [t for t in trips if t - trips[0] <= self.MAX_DELAY]
         late = trips[int(len(trips) * 0.97)] - trips[0]
-        self.delay = min(self.MAX_DELAY, max(late, self.delay - 0.0003))  # up at once, down slowly
+        self.delay = min(self.MAX_DELAY, max(late, self.delay - 0.001))  # up at once, down slowly
         return pts + trips[0] + self.delay
 
     @property
@@ -192,6 +194,52 @@ class Pacer:
             return False
         self._last = pts
         return True
+
+
+class NetworkMeter:
+    """Finds the bitrate at which the picture recovers quickly from the network's pauses.
+
+    The phone does not notice that frames come late: its socket buffer hides pauses of 0.1 s. Here we see
+    them. How fast late frames catch up is what the network can really carry, and the more often it
+    pauses, the more of that has to stay free.
+    """
+
+    WINDOW = 6.0       # s
+    LATE = 0.03        # s later than the fastest frame: the network is catching up
+    PAUSE = 0.05       # s without a frame, and the next one is late
+    CATCH_UP = 0.06    # s to deliver everything that a pause has held back
+
+    def __init__(self):
+        self._frames = collections.deque()  # (arrival, arrival - capture, bytes)
+
+    def arrived(self, now: float, pts: float, size: int):
+        trip = now - pts
+        if self._frames and abs(trip - self._frames[-1][1]) > 5:  # another clock: the phone restarted its video
+            self._frames.clear()
+        self._frames.append((now, trip, size))
+        while now - self._frames[0][0] > self.WINDOW:
+            self._frames.popleft()
+
+    def bitrate(self) -> int:
+        """Bits per second, or 0 if the network keeps up and needs no limit."""
+        if not self._frames:
+            return 0
+        late = min(trip for _, trip, _ in self._frames) + self.LATE
+        pauses, received, seconds = [], 0, 0.0
+        for (before, trip_before, _), (now, trip, size) in itertools.pairwise(self._frames):
+            if trip < late:
+                continue
+            if now - before > self.PAUSE:
+                pauses.append(now - before)
+            elif trip_before >= late:
+                received += size
+                seconds += now - before
+        if seconds < 0.3:
+            return 0
+        speed = received * 8 / seconds
+        if len(pauses) < 2:  # a single hiccup says nothing about the next seconds
+            return int(speed * 0.8)
+        return int(speed * self.CATCH_UP / (self.CATCH_UP + statistics.median(pauses)))
 
 
 class StreamClient(QObject):
@@ -216,6 +264,7 @@ class StreamClient(QObject):
         self._threads: list[threading.Thread] = []
         self._frames = 0
         self._pacer = Pacer()
+        self._meter = NetworkMeter()
         self._ready = collections.deque()  # decoded frames: (frame, capture time, when to show it)
         self._ready_changed = threading.Condition()
         self._opus = OpusDecoder()
@@ -280,7 +329,8 @@ class StreamClient(QObject):
                 self.audio.start()
             self.connected.emit(name, has_audio and self.audio.error is None)
 
-            last_stats = time.perf_counter()
+            last_stats = last_limit = time.perf_counter()
+            limit = 0
             received = 0
             while not self._stop.is_set():
                 ptype, pts, payload = P.read_packet(sock)
@@ -294,11 +344,18 @@ class StreamClient(QObject):
                 elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
                     pts /= 1e6
                     if ptype != P.TYPE_VIDEO_CONFIG:
-                        self._pacer.arrived(time.perf_counter(), pts)
+                        now = time.perf_counter()
+                        self._pacer.arrived(now, pts)
+                        self._meter.arrived(now, pts, len(payload))
                     self._video_q.put((ptype, payload, pts))
                 elif ptype == P.TYPE_END and payload:
                     self.end_reason = payload[0]
                 now = time.perf_counter()
+                if now - last_limit >= 0.5:
+                    last_limit = now
+                    old, limit = limit, self._meter.bitrate() // 1000
+                    if limit != old:
+                        sock.sendall(P.build_bitrate_limit(limit))
                 if now - last_stats >= 1.0:
                     dt = now - last_stats
                     fps = self._frames / dt
