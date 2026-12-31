@@ -98,16 +98,10 @@ class ScreenEncoder(
         // Encode every frame of a 90 or 120 Hz screen if the encoder can. Android's own limiter keeps frames
         // on a fixed 60 fps grid, so their spacing alternates (11 and 22 ms at 90 Hz) and motion stutters.
         // The PC picks evenly spaced frames itself. The total bitrate stays the same.
-        val abilities = c.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        val fast = refreshRate > 60 &&
-            abilities.videoCapabilities?.areSizeAndRateSupported(width, height, refreshRate.toDouble()) == true
+        val fast = refreshRate > 60 && c.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            .videoCapabilities?.areSizeAndRateSupported(width, height, refreshRate.toDouble()) == true
         f.setInteger(MediaFormat.KEY_FRAME_RATE, if (fast) refreshRate else 60)
         if (!fast) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 60f)
-        // By default the bitrate doubles when the whole screen moves.
-        val constant = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
-        if (abilities.encoderCapabilities?.isBitrateModeSupported(constant) == true) {
-            f.setInteger(MediaFormat.KEY_BITRATE_MODE, constant)
-        }
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
         // The screen has stopped changing: encode the last frame a few more times so that it surely arrives
         // and becomes sharp. There are only a few repeats, then no frames until the screen changes.
