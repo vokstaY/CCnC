@@ -1,6 +1,6 @@
 """Is motion smooth? A simulated 120 Hz phone scrolls at 1080p, and we time the frames that the window paints.
 
-python pc/tests/test_smooth.py           the PC program; starts the phone by itself
+python pc/tests/test_smooth.py           the PC program; starts the phone by itself (CCNC_REFRESH_RATE: the PC's screen, Hz)
 python pc/tests/test_smooth.py phone     the phone
 """
 import os
@@ -10,7 +10,6 @@ import statistics
 import struct
 import subprocess
 import sys
-import threading
 import time
 from fractions import Fraction
 from pathlib import Path
@@ -18,7 +17,7 @@ from pathlib import Path
 if sys.platform != "win32":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [os.environ.get("CCNC_PC", str(ROOT / "pc")), str(ROOT / "tools")]
+sys.path[:0] = [str(ROOT / "pc"), str(ROOT / "tools")]
 
 import av  # noqa: E402
 import numpy as np  # noqa: E402
@@ -26,7 +25,7 @@ import numpy as np  # noqa: E402
 from ccnc import protocol as P  # noqa: E402
 
 W, H, SECONDS, PORT = 872, 1920, 6, 27199
-FPS = int(os.environ.get("CCNC_PHONE_FPS", 120))
+FPS = 120
 BITS, CELL = 12, 64  # the frame number is drawn as black and white cells at the top
 
 
@@ -39,7 +38,7 @@ def clip() -> list[tuple[bool, bytes]]:
     page = rnd.integers(0, 255, (H // 4, W // 8, 3), np.uint8).repeat(8, 0).repeat(8, 1)
     packets = []
     for i in range(FPS * SECONDS):
-        y = i * 840 // FPS % H
+        y = i * 7 % H
         img = page[y:y + H].copy()
         for bit in range(BITS):
             img[:CELL, bit * CELL:(bit + 1) * CELL] = 255 * (i >> bit & 1)
@@ -76,7 +75,7 @@ def test_smooth():
     from ccnc.app import VideoView
     from ccnc.stream import StreamClient
 
-    process = subprocess.Popen([sys.executable, sys.argv[0], "phone"], stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([sys.executable, __file__, "phone"], stdout=subprocess.PIPE, text=True)
     assert process.stdout.readline().strip() == "ready"
     app = QApplication.instance() or QApplication([])
     painted = {}
@@ -97,8 +96,7 @@ def test_smooth():
     client.disconnected.connect(app.quit)
     QTimer.singleShot((SECONDS + 6) * 1000, app.quit)
     rate = float(os.environ.get("CCNC_REFRESH_RATE", 60))
-    if hasattr(client, "set_refresh_rate"):
-        client.set_refresh_rate(rate)
+    client.set_refresh_rate(rate)
     client.start()
     app.exec()
     client.stop()
@@ -118,13 +116,6 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["phone"]:
         phone()
     else:
-        if x := os.environ.get("CCNC_SWITCH"):
-            sys.setswitchinterval(float(x))
-        t = time.perf_counter()
-        for _ in range(40):
-            threading.Event().wait(0.005)
-        print(f"Event.wait(5 ms) takes {(time.perf_counter() - t) / 40 * 1000:.1f} ms")
         share, unevenness = test_smooth()
-        if not os.environ.get("CCNC_MEASURE_ONLY"):
-            assert share > 0.85 and unevenness < 4
-            print("OK")
+        assert share > 0.85 and unevenness < 3
+        print("OK")
