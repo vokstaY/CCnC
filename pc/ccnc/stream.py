@@ -22,8 +22,7 @@ except Exception:  # no PortAudio: work without sound
 
 AV_CODEC_FLAG_LOW_DELAY = 1 << 19
 MAX_BACKLOG = 120      # frames in the queue after which we jump to a recent keyframe
-LATE = 0.02            # a frame this late is not shown if a newer one is already here, s
-MAX_FRAME_GAP = 0.1    # if the decoder falls behind, show at least one frame in this time, s
+MAX_READY = 30         # decoded frames that wait for their time
 HANDSHAKE_TIMEOUT = 10  # the phone creates its certificate on the first connection, s
 APPROVAL_TIMEOUT = 75  # the phone waits 60 s for an answer, then closes the connection itself
 
@@ -207,6 +206,8 @@ class StreamClient(QObject):
         self._threads: list[threading.Thread] = []
         self._frames = 0
         self._pacer = Pacer()
+        self._ready = collections.deque()  # decoded frames: (frame, capture time, when to show it)
+        self._ready_changed = threading.Condition()
         self._opus = OpusDecoder()
         self.phone_stats = None  # latest numbers from the phone, see P.PHONE_STATS
         self.end_reason = 0  # why the phone ended the cast (P.END_*), 0 if it did not say
@@ -215,9 +216,10 @@ class StreamClient(QObject):
     def start(self):
         t = threading.Thread(target=self._net_loop, name="ccnc-net", daemon=True)
         d = threading.Thread(target=self._decode_loop, name="ccnc-decode", daemon=True)
-        self._threads = [t, d]
-        t.start()
-        d.start()
+        s = threading.Thread(target=self._show_loop, name="ccnc-show", daemon=True)
+        self._threads = [t, d, s]
+        for thread in self._threads:
+            thread.start()
 
     def stop(self):
         self._stop.set()
@@ -229,6 +231,8 @@ class StreamClient(QObject):
                 pass
             sock.close()
         self._video_q.put(None)
+        with self._ready_changed:
+            self._ready_changed.notify_all()
         self.audio.stop()
 
     # --- network ---
@@ -324,19 +328,10 @@ class StreamClient(QObject):
             pass
         config = b""
         started = False
-        waiting = None    # last decoded frame that has not been shown yet
-        waiting_pts = 0.0
-        last_shown = 0.0
         backlog = collections.deque()  # taken from the queue but not decoded yet
         while not self._stop.is_set():
             if not backlog:
-                try:  # a frame we have skipped is shown after all if no newer one follows
-                    backlog.append(self._video_q.get(timeout=0.03 if waiting is not None else None))
-                except queue.Empty:
-                    self._show(waiting)
-                    waiting = None
-                    last_shown = time.monotonic()
-                    continue
+                backlog.append(self._video_q.get())
             if self._video_q.qsize() > MAX_BACKLOG:
                 self._skip_to_keyframe(backlog)
             item = backlog.popleft()
@@ -354,30 +349,37 @@ class StreamClient(QObject):
             # Never drop frames while waiting for a keyframe: a still phone screen sends
             # no new ones, and the picture would freeze. So decode everything, even after an error.
             try:
-                for frame in ctx.decode(av.Packet(data)):
-                    waiting, waiting_pts = frame, pts
+                frames = ctx.decode(av.Packet(data))
             except av.error.FFmpegError:
-                pass
-            if waiting is None:
                 continue
-            wait = self._pacer.due(waiting_pts) - time.monotonic()
-            # Behind schedule: skip only the display, it costs more than decoding.
-            more = backlog or not self._video_q.empty()
-            if more and wait < -LATE and time.monotonic() - last_shown < MAX_FRAME_GAP:
-                continue
-            if not self._pacer.wanted(waiting_pts):
-                continue
-            if wait > 0 and self._stop.wait(wait):
-                break
-            self._show(waiting)
-            waiting = None
-            last_shown = time.monotonic()
+            if frames:
+                with self._ready_changed:
+                    self._ready.append((frames[-1], pts, self._pacer.due(pts)))
+                    while len(self._ready) > MAX_READY:
+                        self._ready.popleft()
+                    self._ready_changed.notify_all()
 
-    def _show(self, frame):
-        img = self._to_qimage(frame)
-        if img is not None:
-            self._frames += 1
-            self.frame_ready.emit(img)
+    def _show_loop(self):
+        """Shows decoded frames on time. A separate thread, so that waiting does not hold up the decoder."""
+        while True:
+            with self._ready_changed:
+                self._ready_changed.wait_for(lambda: self._ready or self._stop.is_set())
+                if self._stop.is_set():
+                    return
+                frame, pts, due = self._ready.popleft()
+            # Not Event.wait(): on Windows it oversleeps by up to 16 ms, a whole frame.
+            time.sleep(max(0.0, due - time.monotonic()))
+            with self._ready_changed:
+                while self._ready and self._ready[0][2] <= time.monotonic():  # late: the newest due frame wins
+                    frame, pts, due = self._ready.popleft()
+                if not self._pacer.wanted(pts):
+                    # Too close to the previous frame. It is still shown if the screen has stopped and no newer one comes.
+                    if self._ready_changed.wait_for(lambda: self._ready or self._stop.is_set(), 0.03):
+                        continue
+            img = self._to_qimage(frame)
+            if img is not None:
+                self._frames += 1
+                self.frame_ready.emit(img)
 
     def _skip_to_keyframe(self, backlog: collections.deque):
         """Even decoding cannot keep up: jump to the latest keyframe if it has already arrived."""
@@ -396,9 +398,9 @@ class StreamClient(QObject):
     @staticmethod
     def _to_qimage(frame) -> QImage | None:
         try:
-            rgb = np.ascontiguousarray(frame.to_ndarray(format="rgb24"))
+            bgra = frame.reformat(format="bgra")
+            plane = bgra.planes[0]
+            # RGB32 is what Qt paints fastest. copy() detaches the picture from the FFmpeg buffer.
+            return QImage(memoryview(plane), bgra.width, bgra.height, plane.line_size, QImage.Format.Format_RGB32).copy()
         except Exception:
             return None
-        h, w, _ = rgb.shape
-        img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format.Format_RGB888)
-        return img.copy()  # detach from the numpy buffer
