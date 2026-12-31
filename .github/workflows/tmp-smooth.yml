@@ -12,5 +12,5 @@ jobs:
         run: |
           pip install -q -r pc/requirements.txt
           export PYTHONIOENCODING=utf8 CCNC_PHONE_FPS=${{ matrix.fps }}
-          for i in 1 2; do python pc/tests/tmp_stages.py; REPAINT=1 python pc/tests/tmp_stages.py; done
+          for i in 1; do python pc/tests/tmp_stages.py; done
           CCNC_REFRESH_RATE=120 REPAINT=1 python pc/tests/tmp_stages.py

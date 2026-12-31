@@ -145,6 +145,7 @@ class Pacer:
 
     A frame is due at its capture time plus the fastest recent trip plus a small delay. The delay follows
     the network: a few milliseconds when it is steady, up to MAX_DELAY when frames come in bunches.
+    Times come from perf_counter(): on Windows monotonic() moves in steps of 16 ms, a whole frame.
     """
 
     MAX_DELAY = 0.1    # s
@@ -277,7 +278,7 @@ class StreamClient(QObject):
                 self.audio.start()
             self.connected.emit(name, has_audio and self.audio.error is None)
 
-            last_stats = time.monotonic()
+            last_stats = time.perf_counter()
             received = 0
             while not self._stop.is_set():
                 ptype, pts, payload = P.read_packet(sock)
@@ -291,11 +292,11 @@ class StreamClient(QObject):
                 elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
                     pts /= 1e6
                     if ptype != P.TYPE_VIDEO_CONFIG:
-                        self._pacer.arrived(time.monotonic(), pts)
+                        self._pacer.arrived(time.perf_counter(), pts)
                     self._video_q.put((ptype, payload, pts))
                 elif ptype == P.TYPE_END and payload:
                     self.end_reason = payload[0]
-                now = time.monotonic()
+                now = time.perf_counter()
                 if now - last_stats >= 1.0:
                     dt = now - last_stats
                     fps = self._frames / dt
@@ -379,10 +380,10 @@ class StreamClient(QObject):
                     return
                 frame, pts, due = self._ready.popleft()
             # Not Event.wait(): on Windows it oversleeps by up to 16 ms, a whole frame.
-            time.sleep(max(0.0, due - time.monotonic()))
+            time.sleep(max(0.0, due - time.perf_counter()))
             with self._ready_changed:
                 # Late by a whole refresh of the screen: the newest due frame wins.
-                while self._ready and self._ready[0][2] <= time.monotonic() - self._pacer.late:
+                while self._ready and self._ready[0][2] <= time.perf_counter() - self._pacer.late:
                     frame, pts, due = self._ready.popleft()
                 if not self._pacer.wanted(pts):
                     # Too close to the previous frame. It is still shown if the screen has stopped and no newer one comes.
