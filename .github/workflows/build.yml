@@ -7,7 +7,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Новый коммит в PR отменяет ещё идущую сборку старого; main и теги собираются всегда.
+# A new commit in a PR cancels the running build of the previous one; main and tags always build.
 concurrency:
   group: build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -23,7 +23,7 @@ jobs:
     name: Android APK
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # сборки с тегом сами создают Release
+      contents: write  # tag builds create the Release themselves
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -37,9 +37,9 @@ jobs:
           KEYSTORE: ${{ secrets.CCNC_KEYSTORE_BASE64 }}
         run: |
           version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' pc/ccnc/__init__.py)"
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Тег $GITHUB_REF_NAME, а в pc/ccnc/__init__.py версия $version"; exit 1; }
-          [ -n "$KEYSTORE" ] || { echo "::error::Нет секрета CCNC_KEYSTORE_BASE64: релиз со случайным ключом нельзя будет обновить (docs/release.md)"; exit 1; }
-      # APK для GitHub, AAB для Google Play. Секреты есть не всегда (например, в PR из форка).
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but pc/ccnc/__init__.py has version $version"; exit 1; }
+          [ -n "$KEYSTORE" ] || { echo "::error::The CCNC_KEYSTORE_BASE64 secret is missing: a release signed with a random key could never be updated (docs/release.md)"; exit 1; }
+      # APK for GitHub, AAB for Google Play. Secrets are not always available (for example, in a PR from a fork).
       - name: Build APK and AAB
         working-directory: android
         env:
@@ -60,8 +60,8 @@ jobs:
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           "$tools/aapt2" dump badging CCnC.apk | grep -E "^(package|targetSdk|minSdk|sdkVersion)"
           "$tools/apksigner" verify --print-certs CCnC.apk
-      # Сборки с тегом v* сразу кладутся в Release: файлы Release не занимают
-      # место под артефакты (на приватном репозитории оно маленькое и кончается).
+      # Builds of v* tags go straight into the Release: Release files do not use
+      # the artifact storage (it is small on a private repository and runs out).
       - name: Attach APK to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -69,26 +69,71 @@ jobs:
           files: |
             CCnC.apk
             CCnC.aab
-      # Ручной запуск (Actions → Build → Run workflow): сборка для проверки в черновике релиза,
-      # его видит только владелец.
+      # Manual run (Actions → Build → Run workflow): a test build in a draft release
+      # that only the owner can see.
       - name: Attach to draft release
         if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           draft: true
           tag_name: test-android-${{ github.run_number }}
-          name: "Тестовая сборка ${{ github.run_number }}: Android"
-          body: "Ветка ${{ github.ref_name }}, коммит ${{ github.sha }}. Не публиковать."
+          name: "Test build ${{ github.run_number }}: Android"
+          body: "Branch ${{ github.ref_name }}, commit ${{ github.sha }}. Do not publish."
           files: CCnC.apk
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        continue-on-error: true  # кончилось место под артефакты - это не ошибка сборки
+        continue-on-error: true  # running out of artifact storage is not a build error
         with:
           retention-days: 7
           name: CCnC-android
           path: |
             CCnC.apk
             CCnC.aab
+
+  # The real app in an Android emulator, cast to the real PC client: encryption, the "Allow" question, picture.
+  android-emulator:
+    name: Android ${{ matrix.api }} emulator to PC client
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build APK and install the PC client
+        run: |
+          (cd android && chmod +x gradlew && ./gradlew --no-daemon assembleRelease)
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libportaudio2
+          pip install -r pc/requirements.txt
+      - name: Make room and allow hardware acceleration for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet "$ANDROID_HOME/ndk"  # the phone's disk needs more than 7 GB
+          df -h /home
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Cast from the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          cores: 4
+          emulator-boot-timeout: 300
+          # A leftover crashpad_handler keeps the step from ending: ReactiveCircus/android-emulator-runner#385
+          script: |
+            timeout 600 python -u tools/emulator_test.py android/app/build/outputs/apk/release/app-release.apk; code=$?; killall -INT crashpad_handler || true; exit $code
 
   pc-test:
     name: PC app tests
@@ -129,11 +174,25 @@ jobs:
           CCNC_REQUIRE_UXPLAY: "1"
         run: python pc/tests/test_airplay.py
 
+  smooth:
+    name: Smooth motion on Windows
+    runs-on: windows-latest  # its clocks and timers are coarser than on Linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r pc/requirements.txt
+      - run: python pc/tests/test_smooth.py
+      - run: python pc/tests/test_smooth.py
+        env:
+          CCNC_REFRESH_RATE: 120
+
   windows:
     name: Windows (CCnC.exe + AirPlay)
     runs-on: windows-latest
     permissions:
-      contents: write  # сборки с тегом сами создают Release
+      contents: write  # tag builds create the Release themselves
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -159,13 +218,13 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             make
             diffutils
-      # Свой PyAV без x264/x265 (GPL): FFmpeg только с декодером H.264, см. pc/ffmpeg/.
+      # Our own PyAV without x264/x265 (GPL): FFmpeg with only the H.264 decoder, see pc/ffmpeg/.
       - uses: actions/cache@v4
         id: pyav
         with:
           path: pc/ffmpeg-out
           key: pyav-${{ env.PYAV_VERSION }}-${{ hashFiles('pc/ffmpeg/**') }}
-      - name: Build FFmpeg (H.264 decoder only)
+      - name: Build FFmpeg (H.264 and Opus decoders only)
         if: steps.pyav.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: bash pc/ffmpeg/build_ffmpeg.sh pc/ffmpeg-out
@@ -237,7 +296,7 @@ jobs:
         run: |
           python pc/msix/build_msix.py pc/package/CCnC "$env:RUNNER_TEMP/msix/layout" CCnC.msix
           if ($LASTEXITCODE -ne 0) { throw "MSIX build failed" }
-      # Устанавливаем пакет из папки (подпись не нужна) и запускаем, как из меню «Пуск»: окно должно открыться.
+      # Install the package from a folder (no signature needed) and launch it as the Start menu does: a window must open.
       - name: MSIX launch test
         timeout-minutes: 5
         shell: powershell
@@ -249,6 +308,10 @@ jobs:
           Add-AppxPackage -Register "$layout\AppxManifest.xml"
           $pkg = Get-AppxPackage -Name $name
           if (-not $pkg) { throw "package is not registered" }
+          # Without these rules Windows would ask about the firewall, and only an administrator can answer.
+          $rules = Get-NetFirewallApplicationFilter | Where-Object Program -like "*uxplay.exe" | Get-NetFirewallRule
+          $rules | Format-Table DisplayName, Direction, Action, Profile, Enabled | Out-String | Write-Host
+          if (-not $rules) { Write-Host "::warning::no firewall rules for uxplay.exe" }
           Write-Host "Launching $($pkg.PackageFamilyName)"
           explorer.exe "shell:AppsFolder\$($pkg.PackageFamilyName)!CCnC"
           $window = $null
@@ -261,6 +324,37 @@ jobs:
           if ($window.MainWindowTitle -notlike "*CCnC*") { throw "unexpected window: $($window.MainWindowTitle)" }
           Stop-Process -Name CCnC -Force
           Remove-AppxPackage $pkg.PackageFullName
+      # The same checks that the Store runs. The package is signed with a throwaway certificate for this.
+      - name: Windows App Certification Kit
+        timeout-minutes: 25
+        continue-on-error: ${{ startsWith(github.ref, 'refs/tags/v') }}  # must not hold up a release
+        shell: powershell
+        run: |
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $msix = "$env:RUNNER_TEMP\signed.msix"
+          Copy-Item CCnC.msix $msix
+          $publisher = ([xml](Get-Content -Encoding utf8 "$env:RUNNER_TEMP\msix\layout\AppxManifest.xml")).Package.Identity.Publisher
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -CertStoreLocation Cert:\LocalMachine\My `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\test.cer" | Out-Null
+          Import-Certificate "$env:RUNNER_TEMP\test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          $signtool = Get-Item "$kits\bin\10.*\x64\signtool.exe" | Select-Object -Last 1
+          & $signtool.FullName sign /fd SHA256 /sm /sha1 $cert.Thumbprint $msix
+          if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+          $appcert = "$kits\App Certification Kit\appcert.exe"
+          & $appcert reset
+          & $appcert test -appxpackagepath $msix -reportoutputpath "$env:RUNNER_TEMP\wack.xml"
+          $report = [xml](Get-Content -Encoding utf8 "$env:RUNNER_TEMP\wack.xml")
+          Write-Host "Overall: $($report.REPORT.OVERALL_RESULT)"
+          $failed = 0
+          foreach ($t in $report.SelectNodes("//TEST")) {
+            $result = $t.RESULT.InnerText
+            if ($result -eq "FAIL" -and $t.OPTIONAL -ne "TRUE") { $failed++ }
+            Write-Host "$result  $($t.NAME) (optional: $($t.OPTIONAL))"
+            if ($result -ne "PASS") { $t.SelectNodes("MESSAGES/MESSAGE") | ForEach-Object { Write-Host "    $($_.TEXT)" } }
+          }
+          # "Blocked executables" is optional and always fails: it matters only for Windows in S mode.
+          if ($failed) { throw "$failed required checks failed" }
       - name: Zip Windows package
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
@@ -272,22 +366,22 @@ jobs:
           files: |
             CCnC-windows.zip
             CCnC.msix
-      # Ручной запуск (Actions → Build → Run workflow): сборка для проверки в черновике релиза,
-      # его видит только владелец.
+      # Manual run (Actions → Build → Run workflow): a test build in a draft release
+      # that only the owner can see.
       - name: Attach to draft release
         if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           draft: true
           tag_name: test-windows-${{ github.run_number }}
-          name: "Тестовая сборка ${{ github.run_number }}: Windows"
-          body: "Ветка ${{ github.ref_name }}, коммит ${{ github.sha }}. Не публиковать."
+          name: "Test build ${{ github.run_number }}: Windows"
+          body: "Branch ${{ github.ref_name }}, commit ${{ github.sha }}. Do not publish."
           files: |
             CCnC-windows.zip
             CCnC.msix
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        continue-on-error: true  # кончилось место под артефакты - это не ошибка сборки
+        continue-on-error: true  # running out of artifact storage is not a build error
         with:
           retention-days: 7
           name: CCnC-windows

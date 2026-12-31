@@ -1,15 +1,63 @@
-# Google Play: что заполнять
+# Google Play: what to fill in
 
-Тексты описывают приложение как есть. Интерфейс пока только на русском, поэтому английскую страницу стоит публиковать после перевода.
+The default language of the listing is English. Add Spanish and Russian under "Manage translations".
+Limits: 30 characters for the name, 80 for the short description.
 
-## Страница приложения
+**Category:** Tools
 
-**Название:** CCnC: экран телефона на ПК
-**Категория:** Инструменты
+## English
 
-**Краткое описание:** Экран и звук телефона на компьютере. По Wi-Fi или кабелю, без отладки по USB.
+**Name:** CCnC: Phone Screen on PC
 
-**Полное описание:**
+**Short description:** Your phone's screen and sound on your PC. Wi-Fi or cable, no USB debugging.
+
+**Full description:**
+
+> CCnC shows your phone's screen on your computer, with sound. Watch photos and videos on a big screen, or show someone an app or a game.
+>
+> How to start:
+> 1. Open CCnC on your Windows PC.
+> 2. On your phone, tap "Start sharing" and allow screen sharing.
+> 3. Choose your phone in the list on the PC and confirm the PC on your phone.
+>
+> • Works over Wi-Fi or a USB cable with USB tethering.
+> • No need to turn on USB debugging.
+> • No accounts, ads or servers: the picture goes straight to your computer.
+>
+> You need the free CCnC app for Windows: https://github.com/vokstaY/CCnC/releases
+>
+> Good to know: some apps don't allow their screen or sound to be captured. You can't control the phone from the computer. The connection between the phone and the computer is encrypted.
+
+## Español
+
+**Name:** CCnC: tu teléfono en el PC
+
+**Short description:** La pantalla y el sonido del teléfono en tu PC. Por Wi-Fi o cable.
+
+**Full description:**
+
+> CCnC muestra la pantalla del teléfono en el PC, con sonido. Mira fotos y vídeos en una pantalla grande o enseña una aplicación o un juego.
+>
+> Cómo empezar:
+> 1. Abre CCnC en tu PC con Windows.
+> 2. En el teléfono, toca «Compartir pantalla» y permite compartir la pantalla.
+> 3. Elige el teléfono en la lista del PC y confirma el PC en el teléfono.
+>
+> • Funciona por Wi-Fi o por cable USB, compartiendo la conexión por USB.
+> • No hace falta activar la depuración USB.
+> • Sin cuentas, anuncios ni servidores: la imagen va directamente a tu PC.
+>
+> Necesitas el programa gratuito CCnC para Windows: https://github.com/vokstaY/CCnC/releases
+>
+> Conviene saber: algunas aplicaciones no permiten capturar su pantalla o su sonido. No se puede controlar el teléfono desde el PC. La conexión entre el teléfono y el PC está cifrada.
+
+## Русский
+
+**Name:** CCnC: экран телефона на ПК
+
+**Short description:** Экран и звук телефона на компьютере. По Wi-Fi или кабелю, без отладки по USB.
+
+**Full description:**
 
 > CCnC показывает экран телефона на компьютере вместе со звуком. Удобно смотреть фото и видео на большом экране, показывать приложение или игру.
 >
@@ -24,26 +72,28 @@
 >
 > Нужна бесплатная программа CCnC для Windows: https://github.com/vokstaY/CCnC/releases
 >
-> Что стоит знать: некоторые приложения запрещают записывать свой экран или звук. Управлять телефоном с компьютера нельзя. Соединение не шифруется, поэтому не включайте трансляцию в общественных сетях.
+> Что стоит знать: некоторые приложения запрещают записывать свой экран или звук. Управлять телефоном с компьютера нельзя. Соединение между телефоном и компьютером шифруется.
 
-Ещё нужны: иконка 512×512, картинка 1024×500 и хотя бы два скриншота телефона.
+## Graphics
 
-## Объявление о foreground service (App content)
+A 512×512 icon, a 1024×500 feature graphic and at least two phone screenshots. Screenshots can differ per language.
 
-- **Тип:** Media projection. **Сценарий:** streaming or recording with MediaProjection API.
-- **Описание:** The user presses "Начать трансляцию" and accepts the system screen capture prompt. The app then streams the phone screen and app audio to the user's own Windows PC on the local network until the user stops it.
-- **Если прервать:** The picture and sound on the PC stop immediately, in the middle of what the user is showing.
-- **Видео:** снять, как трансляция запускается на телефоне и появляется на ПК, и выложить на YouTube по ссылке.
+## Foreground service declaration (App content)
+
+- **Type:** Media projection. **Use case:** streaming or recording with MediaProjection API.
+- **Description:** The user taps "Start sharing" and accepts the system screen capture prompt. The app then streams the phone screen and app audio to the user's own Windows PC on the local network until the user stops it.
+- **If interrupted:** The picture and sound on the PC stop immediately, in the middle of what the user is showing.
+- **Video:** record casting being started on the phone and appearing on the PC, and upload it to YouTube as unlisted.
 
 ## Data safety
 
-Ответ «данные не собираются и не передаются третьим лицам». Основание: разработчик ничего не получает, трансляция идёт на ПК пользователя по его команде и находится только в памяти ([правила формы](https://support.google.com/googleplay/android-developer/answer/10787469)). Отдельно случай «на свой ПК» в правилах не описан, так что это наше толкование.
+Answer: no data is collected or shared with third parties. Why: the developer receives nothing; the stream goes to the user's own PC at the user's command and exists only in memory ([form rules](https://support.google.com/googleplay/android-developer/answer/10787469)). The rules don't cover the "to your own PC" case separately, so this is our reading of them.
 
-## Доступ для проверяющих (App access)
+## App access for reviewers
 
-Входа нет, но нужен ПК: приложите ссылку на программу для Windows, три шага из описания и то же видео.
+There is no login, but a PC is needed: give a link to the Windows app, the three steps from the description and the same video.
 
-## Остальное
+## Other
 
-- Политика конфиденциальности: публичная ссылка на `docs/privacy.md`. Пока репозиторий приватный, Google её не откроет.
-- Идентификатор `com.ccnc.mirror` после первой загрузки изменить нельзя.
+- Privacy policy: https://github.com/vokstaY/CCnC/blob/main/docs/privacy.md. Google can open it only once the repository is public.
+- The application ID `com.ccnc.mirror` can't be changed after the first upload.

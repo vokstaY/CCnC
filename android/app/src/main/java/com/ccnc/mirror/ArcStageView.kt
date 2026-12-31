@@ -12,7 +12,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 
-/** Три дуги из иконки и квадрат-экран: по ним видно, что сейчас происходит. */
+/** The three arcs of the icon and the square "screen": they show what is happening right now. */
 class ArcStageView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
 
     enum class Mode { IDLE, SEARCH, FOUND, LIVE, ERROR }
@@ -34,7 +34,7 @@ class ArcStageView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private var phase = 0f
 
-    // Если в Android отключены анимации, аниматор сразу завершается и дуги просто горят ровно.
+    // If animations are turned off in Android, the animator ends at once and the arcs simply stay lit.
     private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = PERIOD_MS
         repeatCount = ValueAnimator.INFINITE
@@ -70,7 +70,7 @@ class ArcStageView @JvmOverloads constructor(context: Context, attrs: AttributeS
         val live = mode == Mode.LIVE
         canvas.drawColor(if (live) teal else stage)
 
-        // Координаты как в иконке: радиусы 10 / 19.5 / 29, толщина 5, квадрат на расстоянии 27.
+        // Same coordinates as in the icon: radii 10 / 19.5 / 29, stroke 5, square at a distance of 27.
         val s = min(height / 63.3f, width / 65f)
         canvas.save()
         canvas.translate(width * 0.385f, height * 0.526f)
@@ -100,13 +100,13 @@ class ArcStageView @JvmOverloads constructor(context: Context, attrs: AttributeS
 
         canvas.translate(27f, 0f)
         when (mode) {
-            Mode.FOUND, Mode.LIVE -> { // квадрат стал телефоном
+            Mode.FOUND, Mode.LIVE -> { // the square has become a phone
                 fill.color = if (live) DEEP else teal
                 canvas.drawRoundRect(-3.45f, -6.9f, 3.45f, 6.9f, 1.2f, 1.2f, fill)
                 fill.color = if (live) teal else DEEP
                 canvas.drawRoundRect(-0.95f, 5.2f, 0.95f, 5.7f, 0.25f, 0.25f, fill)
             }
-            Mode.ERROR -> { // квадрат выпал
+            Mode.ERROR -> { // the square has dropped out
                 fill.color = GREY
                 canvas.translate(0f, 12f)
                 canvas.rotate(18f)
@@ -128,7 +128,7 @@ class ArcStageView @JvmOverloads constructor(context: Context, attrs: AttributeS
         private const val GREY = 0xFF596070.toInt()
         private const val DEEP = 0xFF13332F.toInt()
 
-        /** Высота картинки: чуть меньше половины экрана, но чтобы текст и кнопка помещались. */
+        /** Picture height: a bit under half the screen, but leaving room for the text and the button. */
         fun heightFor(screenHeight: Int, density: Float): Int =
             min(max((screenHeight * 0.45f).toInt(), (160 * density).toInt()), (400 * density).toInt())
     }

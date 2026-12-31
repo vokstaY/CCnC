@@ -4,24 +4,35 @@ import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 
 /**
- * Кодирует содержимое VirtualDisplay в H.264 и отдаёт пакеты в [sink].
- * VirtualDisplay один на всю сессию MediaProjection (на Android 14+ его нельзя создать повторно),
- * поэтому кодировщик лишь подменяет у него Surface.
+ * Encodes the contents of a VirtualDisplay to H.264 and passes the packets to [sink].
+ * There is one VirtualDisplay per MediaProjection session (Android 14+ does not allow creating it again),
+ * so the encoder only swaps its Surface.
  */
 class ScreenEncoder(
     private val display: VirtualDisplay,
     private val dpi: Int,
-    private val bitRate: Int,
+    private val refreshRate: Int,
+    maxBitRate: Int,
     private val sink: (type: Int, ptsUs: Long, data: ByteArray, len: Int) -> Unit,
     private val onSize: (width: Int, height: Int) -> Unit,
 ) {
+    private val rate = BitrateControl(maxBitRate)
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private var thread: Thread? = null
+
+    /** Encoded frames since the start. */
+    @Volatile
+    var frames = 0
+        private set
+    val bitRate: Int get() = rate.bitRate
+    val busyPercent: Int get() = rate.busyPercent
 
     @Volatile
     private var running = false
@@ -31,14 +42,14 @@ class ScreenEncoder(
         stopInternal()
         val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         try {
-            c.configure(buildFormat(width, height), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            c.configure(buildFormat(c, width, height), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         } catch (e: Exception) {
-            // Некоторые кодировщики не тянут большие размеры с нашими параметрами.
+            // Some encoders cannot handle large sizes with our settings.
             Log.w(TAG, "configure failed for ${width}x$height, retrying with defaults", e)
             c.reset()
             val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            f.setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+            f.setInteger(MediaFormat.KEY_BIT_RATE, rate.bitRate)
             f.setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -80,16 +91,20 @@ class ScreenEncoder(
         surface = null
     }
 
-    private fun buildFormat(width: Int, height: Int): MediaFormat {
+    private fun buildFormat(c: MediaCodec, width: Int, height: Int): MediaFormat {
         val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-        f.setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
-        f.setInteger(MediaFormat.KEY_FRAME_RATE, 60)
-        // Экран на 120 Гц даёт вдвое больше кадров, чем нужно: лишние забивают Wi-Fi и декодер ПК.
-        f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 60f)
+        f.setInteger(MediaFormat.KEY_BIT_RATE, rate.bitRate)
+        // Encode every frame of a 90 or 120 Hz screen if the encoder can. Android's own limiter keeps frames
+        // on a fixed 60 fps grid, so their spacing alternates (11 and 22 ms at 90 Hz) and motion stutters.
+        // The PC picks evenly spaced frames itself. The total bitrate stays the same.
+        val fast = refreshRate > 60 && c.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            .videoCapabilities?.areSizeAndRateSupported(width, height, refreshRate.toDouble()) == true
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, if (fast) refreshRate else 60)
+        if (!fast) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 60f)
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
-        // Экран остановился: ещё несколько раз закодировать последний кадр, чтобы он точно дошёл
-        // и стал чётким. Повторов немного, дальше кадров нет, пока экран неподвижен.
+        // The screen has stopped changing: encode the last frame a few more times so that it surely arrives
+        // and becomes sharp. There are only a few repeats, then no frames until the screen changes.
         f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
         f.setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
         f.setInteger(MediaFormat.KEY_LATENCY, 0)
@@ -114,7 +129,16 @@ class ScreenEncoder(
                         info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 -> Protocol.TYPE_VIDEO_KEYFRAME
                         else -> Protocol.TYPE_VIDEO_FRAME
                     }
+                    val start = SystemClock.elapsedRealtime()
                     sink(type, info.presentationTimeUs, bytes, info.size)
+                    frames++
+                    val now = SystemClock.elapsedRealtime()
+                    if (rate.onSent(now, now - start, info.size)) {
+                        Log.i(TAG, "bitrate ${rate.bitRate}")
+                        c.setParameters(Bundle().apply {
+                            putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, rate.bitRate)
+                        })
+                    }
                 }
                 c.releaseOutputBuffer(index, false)
             }

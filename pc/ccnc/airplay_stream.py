@@ -1,10 +1,10 @@
-"""Приём картинки и звука от UxPlay по RTP на localhost и показ в окне CCnC.
+"""Receives picture and sound from UxPlay over RTP on localhost and shows them in the CCnC window.
 
-UxPlay расшифровывает поток iPhone и пересылает:
-  * видео — H.264 в RTP (rtph264pay, RFC 6184) на 127.0.0.1:video_port;
-  * звук — PCM 16 бит big-endian 44.1 кГц стерео в RTP (rtpL16pay) на 127.0.0.1:audio_port.
-Здесь пакеты собираются обратно, видео декодируется PyAV, звук играет AudioPlayer.
-Синхронизации звука и видео нет (как и у Android-трансляции): всё показывается сразу.
+UxPlay decrypts the iPhone stream and forwards:
+  * video: H.264 in RTP (rtph264pay, RFC 6184) to 127.0.0.1:video_port;
+  * sound: 16-bit big-endian 44.1 kHz stereo PCM in RTP (rtpL16pay) to 127.0.0.1:audio_port.
+Here the packets are put back together, PyAV decodes the video and AudioPlayer plays the sound.
+Sound and video are not synchronised (same as casting from Android): everything is shown at once.
 """
 import queue
 import socket
@@ -17,6 +17,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage
 
+from .i18n import tr
 from .stream import AV_CODEC_FLAG_LOW_DELAY, AudioPlayer, StreamClient
 
 AUDIO_RATE = 44100
@@ -25,17 +26,17 @@ NAL_IDR, NAL_SPS, NAL_PPS, NAL_STAP_A, NAL_FU_A = 5, 7, 8, 24, 28
 
 
 def rtp_payload(packet: bytes) -> tuple[int, bool, bytes] | None:
-    """Разбирает RTP-заголовок: (номер, маркер, полезная нагрузка) или None."""
+    """Parses an RTP header: (sequence number, marker, payload) or None."""
     if len(packet) < 12 or packet[0] >> 6 != 2:
         return None
     first, second, seq = struct.unpack_from("!BBH", packet)
     offset = 12 + 4 * (first & 0x0F)
-    if first & 0x10:  # расширение заголовка
+    if first & 0x10:  # header extension
         if len(packet) < offset + 4:
             return None
         offset += 4 + 4 * struct.unpack_from("!H", packet, offset + 2)[0]
     end = len(packet)
-    if first & 0x20:  # выравнивание в конце
+    if first & 0x20:  # padding at the end
         end -= packet[-1]
     if offset > end:
         return None
@@ -43,16 +44,16 @@ def rtp_payload(packet: bytes) -> tuple[int, bool, bytes] | None:
 
 
 class H264Depacketizer:
-    """Собирает NAL-блоки из RTP (single NAL, STAP-A, FU-A) в кадры Annex-B."""
+    """Assembles NAL units from RTP (single NAL, STAP-A, FU-A) into Annex-B frames."""
 
     def __init__(self):
         self._au: list[bytes] = []
         self._fu: bytearray | None = None
         self._last_seq: int | None = None
-        self.broken = False  # был потерян пакет в текущем кадре
+        self.broken = False  # a packet of the current frame was lost
 
     def push(self, packet: bytes) -> bytes | None:
-        """Добавляет RTP-пакет; возвращает готовый кадр (access unit), когда пришёл маркер."""
+        """Adds an RTP packet; returns a complete frame (access unit) when the marker arrives."""
         parsed = rtp_payload(packet)
         if parsed is None:
             return None
@@ -95,7 +96,7 @@ def nal_types(au: bytes) -> set[int]:
 
 
 class AirPlayStream(QObject):
-    """Слушает RTP от UxPlay, выдаёт кадры (frame_ready) и играет звук."""
+    """Listens to RTP from UxPlay, emits frames (frame_ready) and plays sound."""
 
     frame_ready = Signal(QImage)
     stats = Signal(str)
@@ -126,12 +127,12 @@ class AirPlayStream(QObject):
         return s
 
     def uxplay_args(self) -> list[str]:
-        """Ключи UxPlay: слать видео и звук сюда, без своего окна и без задержки на синхронизацию."""
+        """UxPlay options: send video and sound here, with no window of its own and no sync delay."""
         return [
             "-vrtp", f"config-interval=-1 mtu=16000 ! udpsink host=127.0.0.1 port={self.video_port} sync=false",
             "-artp", f"pt=96 ! udpsink host=127.0.0.1 port={self.audio_port} sync=false",
             "-vsync", "no",
-            # UxPlay по умолчанию просит у iPhone не больше 30 к/с; разрешаем 60
+            # by default UxPlay asks the iPhone for no more than 30 fps; allow 60
             "-fps", "60",
         ]
 
@@ -152,12 +153,12 @@ class AirPlayStream(QObject):
                 s.close()
             except OSError:
                 pass
-        # дождаться потоков, чтобы они не слали сигналы уже удалённому объекту
+        # wait for the threads so that they do not send signals to a deleted object
         for t in self._threads:
             if t is not threading.current_thread():
                 t.join(timeout=2)
 
-    # --- приём ---
+    # --- receiving ---
     def _video_loop(self):
         depay = H264Depacketizer()
         last_stats = time.monotonic()
@@ -172,8 +173,8 @@ class AirPlayStream(QObject):
                 self._bytes += len(packet)
                 au = depay.push(packet)
                 if au is not None:
-                    # iPhone шлёт ключевые кадры редко, поэтому после потери пакета не ждём
-                    # следующий, а декодируем дальше: FFmpeg сам замажет испорченный участок.
+                    # The iPhone rarely sends keyframes, so after a lost packet do not wait for
+                    # the next one, keep decoding: FFmpeg conceals the damaged area itself.
                     depay.broken = False
                     self._q.put(au)
             now = time.monotonic()
@@ -181,7 +182,7 @@ class AirPlayStream(QObject):
                 break
             if now - last_stats >= 1.0 and self.last_frame_time and now - self.last_frame_time < 2:
                 dt = now - last_stats
-                self.stats.emit(f"{self._frames / dt:.0f} к/с · {self._bytes * 8 / dt / 1e6:.1f} Мбит/с")
+                self.stats.emit(tr("stats", fps=self._frames / dt, mbps=self._bytes * 8 / dt / 1e6))
                 self._frames = self._bytes = 0
                 last_stats = now
             elif now - last_stats >= 1.0:
@@ -202,7 +203,7 @@ class AirPlayStream(QObject):
             pcm = np.frombuffer(parsed[2], dtype=">i2").astype("<i2").tobytes()
             self.audio.feed(pcm)
 
-    # --- декодирование ---
+    # --- decoding ---
     def _decode_loop(self):
         ctx = av.CodecContext.create("h264", "r")
         try:
@@ -215,7 +216,7 @@ class AirPlayStream(QObject):
             au = self._q.get()
             if au is None:
                 break
-            if need_key:  # начинаем с кадра, где есть SPS (параметры потока)
+            if need_key:  # start from a frame with an SPS (stream parameters)
                 if NAL_SPS not in nal_types(au):
                     continue
                 need_key = False

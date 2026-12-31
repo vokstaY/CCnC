@@ -1,6 +1,6 @@
-"""Иконка CCnC (то же, что pc/assets/ccnc.svg), нарисованная кодом.
+"""The CCnC icon (same as pc/assets/ccnc.svg), drawn in code.
 
-Так иконке окна не нужны файлы данных внутри onefile-EXE.
+This way the window icon needs no data files inside the EXE.
 """
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 _BG = QColor("#1C1F26")
 _FG = QColor("#E9ECF1")
 _ACCENT = QColor("#3DDBC8")
-_GAP = 40  # половина угла разрыва буквы C, в градусах
+_GAP = 40  # half the angle of the gap in the letter C, in degrees
 
 
 def _pixmap(size: int) -> QPixmap:

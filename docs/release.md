@@ -1,38 +1,40 @@
-# Как выпустить CCnC
+# How to release CCnC
 
-## Один раз: ключ подписи Android
+## Once: the Android signing key
 
-Android ставит обновление, только если оно подписано тем же ключом. До версии 1.0.0 каждый выпуск подписывался новым случайным ключом, поэтому старое приложение нужно один раз удалить.
+Android installs an update only if it is signed with the same key. Before version 1.0.0 every release was signed with a new random key, so the old app has to be uninstalled once.
 
-Делается на своём ПК с Windows. Ставить ничего не нужно.
+Do this on your own Windows PC. There is nothing to install.
 
-1. Скачайте [make-signing-key.ps1](https://github.com/vokstaY/CCnC/blob/main/tools/make-signing-key.ps1): кнопка «Download raw file» справа над кодом.
-2. Откройте PowerShell (Пуск → `powershell`) и выполните:
+1. Download [make-signing-key.ps1](https://github.com/vokstaY/CCnC/blob/main/tools/make-signing-key.ps1) with the "Download raw file" button at the top right of the code.
+2. Open PowerShell (Start → `powershell`) and run
    `powershell -ExecutionPolicy Bypass -File "$HOME\Downloads\make-signing-key.ps1"`.
-   В «Документах» появится папка `CCnC-key` с тремя файлами.
-3. В GitHub откройте [Settings → Secrets and variables → Actions](https://github.com/vokstaY/CCnC/settings/secrets/actions)
-   и дважды нажмите «New repository secret». Имя секрета совпадает с именем файла без `.txt`, значение — всё содержимое файла:
-   `CCNC_KEYSTORE_BASE64` и `CCNC_KEYSTORE_PASSWORD`.
-4. Сделайте резервную копию: скопируйте всю папку `CCnC-key` на флешку, а содержимое `CCNC_KEYSTORE_PASSWORD.txt` сохраните в менеджере паролей.
+   A `CCnC-key` folder with three files appears in Documents.
+3. On GitHub, open [Settings → Secrets and variables → Actions](https://github.com/vokstaY/CCnC/settings/secrets/actions)
+   and click "New repository secret" twice. Each secret has the name of the file without `.txt`, and its value is the whole content of that file:
+   `CCNC_KEYSTORE_BASE64` and `CCNC_KEYSTORE_PASSWORD`.
+4. Make a backup: copy the whole `CCnC-key` folder to a USB drive and save the content of `CCNC_KEYSTORE_PASSWORD.txt` in a password manager.
 
-**Никому не отправляйте эту папку, в том числе в чат, и не кладите её в репозиторий.** С этим ключом любой выпустит поддельное обновление CCnC,
-а если его потерять, приложения с GitHub больше нельзя будет обновить.
+**Never send this folder to anyone, including in a chat, and never put it in the repository.** Anyone with this key can publish a fake CCnC update,
+and if you lose it, apps installed from GitHub can never be updated again.
 
-При создании приложения в Google Play загрузите этот же ключ в Play App Signing.
-Тогда версии из Play и с GitHub будут обновлять друг друга. Если Google создаст свой ключ, они станут несовместимы.
+When you create the app in Google Play, upload this same key to Play App Signing.
+Then the Play and GitHub versions can update each other. If Google creates its own key, they will be incompatible.
 
-## Каждый выпуск
+## Every release
 
-1. Поменяйте `__version__` в `pc/ccnc/__init__.py`. Версия Android берётся оттуда же.
-2. Влейте изменения в `main` и дождитесь зелёной сборки.
-3. На GitHub создайте релиз с тегом `v` + версия, например `v1.0.1`. Сборка сама приложит `CCnC.apk`, `CCnC-windows.zip` и два файла для магазинов: `CCnC.aab` и `CCnC.msix`.
-   Если тег не совпадает с версией или нет ключа, сборка остановится.
-4. `CCnC.aab` из этого же релиза загрузите в Google Play. Для установки вручную он не подходит.
+1. Change `__version__` in `pc/ccnc/__init__.py`. The Android version comes from the same place.
+2. Merge the changes into `main` and wait for a green build.
+3. Create a GitHub release with the tag `v` + version, for example `v1.0.1`. The build attaches `CCnC.apk`, `CCnC-windows.zip` and the two store files, `CCnC.aab` and `CCnC.msix`, by itself.
+   It stops if the tag doesn't match the version or the key is missing.
+4. Upload `CCnC.msix` from that release to Partner Center and `CCnC.aab` to Google Play. Neither file is meant to be installed by hand.
 
-## Лицензии
+What to fill in: [Microsoft Store](store/microsoft-store.md), [Google Play](store/google-play.md).
 
-- Код CCnC под GPL-3.0 (`LICENSE`). Для каждого выпуска исходники должны быть доступны публично: достаточно тега в открытом репозитории.
-- `CCnC.exe` собирается со своим FFmpeg (только декодер H.264, LGPL), а не с готовым пакетом PyAV, где есть x264 и x265.
-  Так сборка меньше, а лицензии проще. Сборка падает, если они попали внутрь.
-- UxPlay (GPL-3.0) запускается отдельной программой. Рядом лежат лицензия, патч и скрипт сборки.
-- Список компонентов и тексты лицензий кладутся в `licenses/` и `uxplay/licenses/` при сборке.
+## Licenses
+
+- CCnC's code is under GPL-3.0 (`LICENSE`). The source of every release must be publicly available: a tag in a public repository is enough.
+- `CCnC.exe` is built with our own FFmpeg (H.264 and Opus decoders only, LGPL) instead of the ready-made PyAV package, which contains x264 and x265.
+  This makes the build smaller and the licensing simpler. The build fails if they get in.
+- UxPlay (GPL-3.0) runs as a separate program. Its license, patch and build script are next to it.
+- The list of components and the license texts are put into `licenses/` and `uxplay/licenses/` during the build.

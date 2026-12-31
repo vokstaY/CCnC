@@ -1,9 +1,9 @@
-"""Приём AirPlay («Повтор экрана») с iPhone/iPad через встроенный UxPlay.
+"""Receives AirPlay (Screen Mirroring) from an iPhone/iPad through the bundled UxPlay.
 
-UxPlay (https://github.com/FDH2/UxPlay, GPL-3.0) запускается отдельным процессом:
-он объявляет ПК в сети через mDNS, принимает и расшифровывает поток iPhone и
-пересылает картинку и звук по RTP на localhost, где их показывает окно CCnC
-(см. airplay_stream.py). Здесь — запуск/остановка UxPlay и его состояние.
+UxPlay (https://github.com/FDH2/UxPlay, GPL-3.0) runs as a separate process:
+it announces the PC on the network over mDNS, receives and decrypts the iPhone stream and
+forwards the picture and sound over RTP to localhost, where the CCnC window shows them
+(see airplay_stream.py). This file starts and stops UxPlay and tracks its state.
 """
 import ipaddress
 import os
@@ -25,8 +25,11 @@ from .airplay_stream import AirPlayStream
 IS_WINDOWS = sys.platform == "win32"
 EXE_NAME = "uxplay.exe" if IS_WINDOWS else "uxplay"
 
-# Состояния приёмника
+# Receiver states
 OFF, STARTING, READY, CONNECTED, ERROR = "off", "starting", "ready", "connected", "error"
+
+# The report and error details are in English for everyone: they are read by the developers.
+CPU_UNSUPPORTED = "CPU does not support"
 
 _RE_READY = re.compile(r"Initialized server socket")
 _RE_CLIENT = re.compile(r"connection request from (.+?) \((.*?)\)")
@@ -35,14 +38,14 @@ _RE_IP = re.compile(r"mDNS: using IPv4 address ([0-9.]+)")
 
 
 def app_dir() -> Path:
-    """Папка, где лежит CCnC.exe (или pc/ при запуске из исходников)."""
+    """The folder with CCnC.exe (or pc/ when running from source)."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parents[1]
 
 
 def find_uxplay() -> Path | None:
-    """Ищет uxplay: переменная CCNC_UXPLAY → папка uxplay рядом с программой → PATH."""
+    """Looks for uxplay: the CCNC_UXPLAY variable → the uxplay folder next to the program → PATH."""
     env = os.environ.get("CCNC_UXPLAY")
     if env and Path(env).is_file():
         return Path(env)
@@ -54,16 +57,16 @@ def find_uxplay() -> Path | None:
 
 
 def receiver_name() -> str:
-    """Имя, под которым ПК виден в «Повторе экрана» на iPhone."""
+    """The name under which the PC appears in Screen Mirroring on the iPhone."""
     host = socket.gethostname().split(".")[0] or "PC"
     return f"CCnC ({host})"
 
 
 _BAD_IFACE = ("vpn", "radmin", "hamachi", "zerotier", "tailscale", "wireguard", "wintun", "openvpn",
               "tap", "tun", "vgate", "vethernet", "hyper-v", "virtualbox", "vmware", "vmnet", "wsl",
-              "docker", "loopback", "npcap", "bluetooth", "local area connection*",
-              "подключение по локальной сети*")
-_GOOD_IFACE = ("wi-fi", "wifi", "wlan", "wireless", "беспровод", "ethernet", "eth", "en")
+              "docker", "loopback", "npcap", "bluetooth",
+              "*")  # Wi-Fi Direct: "Local Area Connection* 1" in every Windows language
+_GOOD_IFACE = ("wi-fi", "wifi", "wlan", "wireless", "беспровод", "inalámbric", "ethernet", "eth", "en")
 
 
 def _iface_score(name: str, ip: str) -> int:
@@ -73,13 +76,13 @@ def _iface_score(name: str, ip: str) -> int:
         score -= 100
     if ipaddress.ip_address(ip).is_private:
         score += 10
-    if any(low.startswith(g) or g in low for g in _GOOD_IFACE[:5]) or low.startswith(_GOOD_IFACE[5:]):
+    if any(low.startswith(g) or g in low for g in _GOOD_IFACE[:-3]) or low.startswith(_GOOD_IFACE[-3:]):
         score += 5
     return score
 
 
 def lan_interfaces() -> list[tuple[str, str]]:
-    """Сети, в которых можно объявить приёмник: [(ip, имя адаптера)], лучшая — первая."""
+    """Networks where the receiver can be announced: [(ip, adapter name)], best first."""
     try:
         import psutil
         addrs, stats = psutil.net_if_addrs(), psutil.net_if_stats()
@@ -102,12 +105,12 @@ def lan_interfaces() -> list[tuple[str, str]]:
 
 
 def _bundle_env(exe: Path) -> dict:
-    """Переменные окружения для UxPlay из нашей поставки (свой GStreamer рядом с ним)."""
+    """Environment variables for the bundled UxPlay (its own GStreamer sits next to it)."""
     env = os.environ.copy()
     root = exe.parent.parent
     plugins = root / "lib" / "gstreamer-1.0"
     if not plugins.is_dir():
-        return env  # системный uxplay — пусть берёт системный GStreamer
+        return env  # system uxplay: let it use the system GStreamer
     env["PATH"] = str(exe.parent) + os.pathsep + env.get("PATH", "")
     env["GST_PLUGIN_SYSTEM_PATH_1_0"] = str(plugins)
     env["GST_PLUGIN_PATH_1_0"] = ""
@@ -124,7 +127,7 @@ def _bundle_env(exe: Path) -> dict:
 
 
 def _kill_stale(exe: Path):
-    """Закрывает uxplay, оставшийся от прошлого запуска CCnC (например, после сбоя)."""
+    """Closes a uxplay left over from a previous run of CCnC (for example, after a crash)."""
     try:
         import psutil
     except ImportError:
@@ -139,7 +142,7 @@ def _kill_stale(exe: Path):
 
 
 class AirPlayReceiver(QObject):
-    """Запускает UxPlay и сообщает о его состоянии сигналом state_changed(состояние, подробности)."""
+    """Runs UxPlay and reports its state through the state_changed(state, details) signal."""
 
     state_changed = Signal(str, str)
 
@@ -148,7 +151,7 @@ class AirPlayReceiver(QObject):
         self.exe = exe if exe is not None else find_uxplay()
         self.name = receiver_name()
         self.state = OFF
-        self.ip = ""          # IP, в котором объявлять приёмник ("" — пусть решает UxPlay)
+        self.ip = ""          # IP to announce the receiver on ("" lets UxPlay decide)
         self.announced_ip = ""
         self._proc: subprocess.Popen | None = None
         self.stream: AirPlayStream | None = None
@@ -167,10 +170,10 @@ class AirPlayReceiver(QObject):
         cmd = [str(self.exe), "-n", self.name, "-nh", "-nohold"]
         if self.stream is not None:
             cmd += self.stream.uxplay_args()
-        # дополнительные ключи uxplay для опытных (например, "-vs d3d12videosink -fs")
+        # extra uxplay options for advanced users (for example, "-vs d3d12videosink -fs")
         cmd += shlex.split(os.environ.get("CCNC_UXPLAY_ARGS", ""), posix=not IS_WINDOWS)
         if not IS_WINDOWS and shutil.which("stdbuf"):
-            # системный uxplay буферизует вывод в канал — просим построчный
+            # a system uxplay buffers its output into the pipe: ask for line buffering
             cmd = ["stdbuf", "-oL", "-eL"] + cmd
         return cmd
 
@@ -178,7 +181,7 @@ class AirPlayReceiver(QObject):
         if self._proc is not None:
             return
         if not self.available:
-            self._set(ERROR, "Модуль AirPlay (uxplay) не найден.")
+            self._set(ERROR, "The AirPlay module (uxplay) was not found.")
             return
         _kill_stale(self.exe)
         self._log.clear()
@@ -189,7 +192,7 @@ class AirPlayReceiver(QObject):
         try:
             self.stream = AirPlayStream()
         except OSError as e:
-            self._set(ERROR, f"Не удалось открыть порты для видео: {e}")
+            self._set(ERROR, f"Could not open video ports: {e}")
             return
         kwargs = {}
         if IS_WINDOWS:
@@ -207,7 +210,7 @@ class AirPlayReceiver(QObject):
         except OSError as e:
             self.stream.stop()
             self.stream = None
-            self._set(ERROR, f"Не удалось запустить AirPlay: {e}")
+            self._set(ERROR, f"Could not start AirPlay: {e}")
             return
         self.stream.start()
         self._proc = proc
@@ -231,7 +234,7 @@ class AirPlayReceiver(QObject):
         self._set(OFF, "")
 
     def restart(self):
-        """Отключает iPhone: UxPlay перезапускается и снова ждёт подключения."""
+        """Disconnects the iPhone: UxPlay restarts and waits for a connection again."""
         self.stop()
         self.start()
 
@@ -264,50 +267,50 @@ class AirPlayReceiver(QObject):
         if unexpected:
             tail = "\n".join(list(self._log)[-6:])
             hint = ""
-            if code in (3221225501, -1073741795):  # 0xC000001D: недопустимая инструкция
-                hint = "\nПроцессор не поддерживает инструкции, под которые собран модуль AirPlay. Обновите CCnC."
-            self._set(ERROR, f"AirPlay остановился (код {code}).{hint}\n{tail}".strip())
+            if code in (3221225501, -1073741795):  # 0xC000001D: illegal instruction
+                hint = f"\n{CPU_UNSUPPORTED} the instructions the AirPlay module was built for."
+            self._set(ERROR, f"AirPlay stopped (code {code}).{hint}\n{tail}".strip())
 
     def _set(self, state: str, detail: str):
         self.state = state
         self.state_changed.emit(state, detail)
 
     def diagnostics(self) -> str:
-        """Текст для «Скопировать журнал»: всё, что нужно, чтобы понять, почему iPhone не видит ПК."""
+        """Text for the "copy report" button: everything needed to see why the iPhone cannot find the PC."""
         from . import __version__
         lines = [
             f"CCnC {__version__} · {platform.platform()}",
-            f"Имя приёмника: {self.name}",
-            f"uxplay: {self.exe or 'не найден'}",
-            f"Состояние: {self.state} · выбранная сеть: {self.ip or 'авто'} · объявлен IP: {self.announced_ip or '?'}",
+            f"Receiver name: {self.name}",
+            f"uxplay: {self.exe or 'not found'}",
+            f"State: {self.state} · chosen network: {self.ip or 'auto'} · announced IP: {self.announced_ip or '?'}",
             "",
-            "Сети (лучшая сверху):",
+            "Networks (best first):",
         ]
-        lines += [f"  {ip:15}  {name}  (оценка {_iface_score(name, ip)})" for ip, name in lan_interfaces()]
+        lines += [f"  {ip:15}  {name}  (score {_iface_score(name, ip)})" for ip, name in lan_interfaces()]
         proc = self._proc
         if proc is not None:
             try:
                 import psutil
                 conns = psutil.Process(proc.pid).net_connections(kind="inet")
                 ports = sorted({f"{c.type.name[5:]} {c.laddr.port}" for c in conns if c.laddr})
-                lines += ["", "Порты uxplay: " + (", ".join(ports) or "нет")]
+                lines += ["", "uxplay ports: " + (", ".join(ports) or "none")]
             except Exception as e:
-                lines += ["", f"Порты uxplay: не удалось узнать ({e})"]
+                lines += ["", f"uxplay ports: unknown ({e})"]
         if IS_WINDOWS:
             lines += ["", _windows_network_report(self.exe)]
-        lines += ["", "Журнал uxplay:"] + list(self._log)
+        lines += ["", "uxplay log:"] + list(self._log)
         return "\n".join(lines)
 
 
 def _windows_network_report(exe: Path | None) -> str:
-    """Профили сетей Windows и правила брандмауэра для uxplay.exe (только чтение)."""
+    """Windows network profiles and firewall rules for uxplay.exe (read only)."""
     ps = (
         "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
-        "Get-NetConnectionProfile | ForEach-Object { 'Профиль: ' + $_.InterfaceAlias + ' = ' + $_.NetworkCategory };"
+        "Get-NetConnectionProfile | ForEach-Object { 'Profile: ' + $_.InterfaceAlias + ' = ' + $_.NetworkCategory };"
         "Get-NetFirewallApplicationFilter | Where-Object Program -like '*uxplay*' | ForEach-Object {"
         " $r = $_ | Get-NetFirewallRule;"
-        " 'Брандмауэр: ' + $r.DisplayName + ' | ' + $r.Direction + ' ' + $r.Action + ' | вкл=' + $r.Enabled"
-        " + ' | профили=' + $r.Profile + ' | ' + $_.Program }"
+        " 'Firewall: ' + $r.DisplayName + ' | ' + $r.Direction + ' ' + $r.Action + ' | enabled=' + $r.Enabled"
+        " + ' | profiles=' + $r.Profile + ' | ' + $_.Program }"
     )
     try:
         out = subprocess.run(
@@ -315,8 +318,8 @@ def _windows_network_report(exe: Path | None) -> str:
             capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
         )
         text = out.stdout.decode("utf-8", "replace").strip()
-        if "Брандмауэр" not in text:
-            text += "\nБрандмауэр: правил для uxplay.exe нет"
+        if "Firewall" not in text:
+            text += "\nFirewall: no rules for uxplay.exe"
         return text
     except Exception as e:
-        return f"Сеть/брандмауэр: не удалось узнать ({e})"
+        return f"Network/firewall: unknown ({e})"

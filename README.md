@@ -1,89 +1,91 @@
 # CCnC — CastCastandCast
 
-Трансляция экрана **и звука** телефона на ПК по Wi-Fi или кабелю.
-Без отладки по USB, без ADB, без драйверов: два обычных приложения.
-**iPhone и iPad** тоже можно: ПК принимает встроенный в iOS «Повтор экрана» (AirPlay), приложение на iPhone не нужно.
+See your phone's screen **and hear its sound** on a Windows PC, over Wi-Fi or a cable.
+No USB debugging, no ADB, no drivers: just two ordinary apps.
+**iPhone and iPad** work too: the PC receives iOS's built-in Screen Mirroring (AirPlay), so there is nothing to install on the iPhone.
 
-| Часть | Папка | Технологии |
+| Part | Folder | Built with |
 |---|---|---|
-| Приложение для телефона | `android/` | Kotlin, MediaProjection, MediaCodec (H.264), AudioPlaybackCapture |
-| Программа для ПК | `pc/` | Python, PySide6 (Qt), PyAV (FFmpeg), sounddevice |
-| Приём AirPlay (iPhone/iPad) | `pc/airplay/`, `pc/ccnc/airplay*.py` | [UxPlay](https://github.com/FDH2/UxPlay) + GStreamer отдельным процессом, видео и звук по RTP в окно CCnC |
+| Phone app | `android/` | Kotlin, MediaProjection, MediaCodec (H.264), AudioPlaybackCapture |
+| PC app | `pc/` | Python, PySide6 (Qt), PyAV (FFmpeg), sounddevice |
+| AirPlay receiver (iPhone/iPad) | `pc/airplay/`, `pc/ccnc/airplay*.py` | [UxPlay](https://github.com/FDH2/UxPlay) + GStreamer in a separate process, video and sound sent to the CCnC window over RTP |
 
-## Как пользоваться
+## How to use it
 
-1. Установите `CCnC.apk` на телефон, на ПК распакуйте `CCnC-windows` целиком и запустите `CCnC.exe`
-   (готовые файлы — во вкладке **Actions** → последняя сборка → *Artifacts*, или в **Releases**).
-   Папки `_internal` и `uxplay` должны лежать рядом с `CCnC.exe`: без первой программа не запустится, без второй не будет AirPlay.
-2. На телефоне нажмите **«Начать трансляцию»** и разрешите запись экрана.
-3. На ПК телефон появится сам: нажмите **«Показать»**. В первый раз подтвердите ПК на телефоне: **«Разрешить»**.
+1. Get the files from [**Releases**](https://github.com/vokstaY/CCnC/releases/latest). Install `CCnC.apk` on the phone.
+   On the PC, unpack the whole `CCnC-windows.zip` and run `CCnC.exe`.
+   Keep the `_internal` and `uxplay` folders next to `CCnC.exe`: the app won't start without the first one, and AirPlay won't work without the second.
+2. On the phone, tap **Start sharing** and allow screen recording.
+3. The phone shows up on the PC by itself: click **Show**. The first time, confirm the PC on the phone by tapping **Allow**.
 
-**По кабелю:** подключите телефон USB-кабелем и включите на телефоне
-*Настройки → Точка доступа и модем → USB-модем*. Дальше всё так же, как по Wi-Fi.
+**Over a cable:** connect the phone with a USB cable and turn on
+*Settings → Hotspot & tethering → USB tethering* on the phone. The rest is the same as over Wi-Fi.
 
 ### iPhone / iPad (AirPlay)
 
-1. В CCnC на ПК выберите вкладку **iPhone**: приём включится сам.
-   При первом включении Windows спросит про брандмауэр: разрешите доступ для **частных сетей**.
-2. На iPhone: *Пункт управления → «Повтор экрана»* → выберите **CCnC (имя ПК)**.
-3. Картинка со звуком появится в окне CCnC, с теми же кнопками, что и для Android:
-   «Закончить», «Во весь экран», звук и громкость.
-4. Если ПК с VPN или несколькими сетями не виден на iPhone, нажмите **«Компьютера нет в списке?»**
-   и выберите ту сеть, где iPhone. Там же «Скопировать отчёт» (сведения для диагностики) и «Выключить приём».
+1. In CCnC on the PC, open the **iPhone** tab. The receiver turns on by itself.
+   The first time, Windows asks about the firewall: allow access for **private networks**. That takes administrator rights; the Microsoft Store version doesn't need this step.
+2. On the iPhone, open *Control Center → Screen Mirroring* and choose **CCnC (PC name)**.
+3. The picture and sound appear in the CCnC window, with the same controls as for Android:
+   stop, full screen, mute and volume.
+4. If the PC uses a VPN or several networks and the iPhone can't see it, click **Computer not in the list?**
+   and choose the network the iPhone is on. You can also copy a diagnostic report or turn the receiver off there.
 
-Если ПК не виден в «Повторе экрана»: iPhone и ПК должны быть в одной Wi-Fi сети, сеть в Windows
-должна быть «Частная», а не «Общедоступная», в роутере не должна быть включена изоляция клиентов
-(часто в гостевых сетях). Bonjour ставить не нужно: в UxPlay свой mDNS.
-По кабелю AirPlay не работает, только по сети.
+If the PC doesn't appear in Screen Mirroring: the iPhone and the PC must be on the same Wi-Fi network, the network must be
+set to Private rather than Public in Windows, and client isolation must be off in the router
+(guest networks often have it on). You don't need Bonjour, because UxPlay has its own mDNS.
+AirPlay works over the network only, not over a cable.
 
-Горячие клавиши в окне просмотра: `F11` или двойной клик — полный экран, `Esc` — выйти из него, `M` — звук, `I` — разрешение, частота кадров и битрейт.
+Keys in the viewer window: `F11` or a double click for full screen, `Esc` to leave it, `M` for sound, `I` for resolution, frame rate and bitrate.
 
-## Требования и ограничения
+## Requirements and limits
 
-- Android **10+** (звук с телефона можно захватить только начиная с Android 10).
-- Некоторые приложения запрещают захват своего звука (часть стримингов, звонки) — их будет не слышно.
-- С Android 15 QPR1 система сама останавливает показ, когда телефон блокируют, и обойти это нельзя.
-  Во время показа CCnC не даёт экрану погаснуть, а после блокировки трансляцию нужно начать снова.
-- Звук продолжает играть и на самом телефоне; убавьте громкость на телефоне, если мешает.
-- Управлять телефоном с ПК (мышью) нельзя: без ADB Android этого не позволяет.
-- AirPlay: звук и картинка не синхронизируются между собой (как и у Android), зато задержка минимальная.
-- AirPlay: протокол Apple закрытый, UxPlay сделан обратной разработкой. Обновление iOS теоретически
-  может что-то сломать до выхода новой версии UxPlay. Показ видео из YouTube и т.п. «по AirPlay»
-  (не повтор экрана) не поддерживается.
-- Подключиться может только один ПК одновременно. О новом ПК телефон спрашивает «Разрешить этому ПК?» и запоминает ответ «Разрешить».
-- Соединение не шифруется, поэтому в публичных сетях трансляцию лучше не включать.
+- Android **10 or later** (earlier versions can't capture the phone's sound).
+- Some apps don't allow their sound to be captured (some streaming services, calls), so you won't hear them.
+- Since Android 15 QPR1, the system stops the cast whenever the phone is locked, and there is no way around it.
+  CCnC keeps the screen on while sharing; after a lock you have to start again.
+- Sound keeps playing on the phone too. Turn the phone's volume down if it bothers you.
+- You can't control the phone from the PC: Android doesn't allow it without ADB.
+- AirPlay: sound and picture are not synchronized with each other (the same goes for Android), which keeps the delay low.
+- AirPlay: Apple's protocol is closed, and UxPlay is the result of reverse engineering. An iOS update could break it
+  until UxPlay is updated. Playing a video "to AirPlay" from YouTube and similar apps (as opposed to Screen Mirroring) is not supported.
+- Only one PC can be connected at a time. The phone asks before letting in a new PC and remembers the ones you allow.
+- The connection between an Android phone and the PC is encrypted (TLS 1.3). Devices on the same network can still see the phone's name, so CCnC is meant for home and work networks.
 
-## Сборка из исходников
+## Building from source
 
-**Телефон:** откройте `android/` в Android Studio или выполните `./gradlew assembleRelease`.
+**Phone:** open `android/` in Android Studio or run `./gradlew assembleRelease`.
 
-**ПК:**
+**PC:**
 ```bash
 cd pc
 pip install -r requirements.txt
 python main.py
 ```
-EXE для Windows: `cd pc && pyinstaller --noconfirm ccnc.spec` (без лишних частей Qt).
+Windows EXE: `cd pc && pyinstaller --noconfirm ccnc.spec` (leaves out the parts of Qt that CCnC doesn't use).
 
-**Модуль AirPlay:** в [MSYS2](https://www.msys2.org) (UCRT64) поставьте пакеты из `.github/workflows/build.yml`
-и выполните `bash pc/airplay/build_uxplay.sh pc/uxplay`. На Linux можно поставить `uxplay` из репозитория дистрибутива,
-CCnC найдёт его в `PATH`. Свой путь: переменная `CCNC_UXPLAY`, дополнительные ключи uxplay: `CCNC_UXPLAY_ARGS`.
+**AirPlay module:** in [MSYS2](https://www.msys2.org) (UCRT64), install the packages listed in `.github/workflows/build.yml`
+and run `bash pc/airplay/build_uxplay.sh pc/uxplay`. On Linux you can install `uxplay` from your distribution,
+and CCnC will find it in `PATH`. Set `CCNC_UXPLAY` to use another path and `CCNC_UXPLAY_ARGS` to pass extra uxplay options.
 
-## Лицензия
+**Testing without a phone:** `python tools/fake_phone.py` simulates a phone (test picture and a 440 Hz tone; needs `openssl` in `PATH`),
+and `python pc/tests/test_stream.py` is an automated end-to-end test. `python tools/emulator_test.py CCnC.apk` casts from the real app in an Android emulator.
 
-CCnC распространяется под [GNU GPL версии 3](LICENSE): код можно использовать, менять и распространять, но изменённые версии
-тоже должны быть открыты под GPL-3.0. Гарантий нет.
+How to publish a new version and sign the APK: [docs/release.md](docs/release.md).
 
-Лицензии сторонних компонентов лежат в сборке для Windows (`licenses/THIRD-PARTY.txt` и `uxplay/licenses/`):
-UxPlay под GPL-3.0, Qt/PySide6 под LGPL-3.0, FFmpeg под LGPL-2.1, шрифт Onest под OFL-1.1 (`pc/ccnc/fonts/OFL.txt`). FFmpeg для `CCnC.exe` собирается только с декодером H.264 (`pc/ffmpeg/`).
+## Protocol
 
-Как выпустить новую версию и подписать APK: [docs/release.md](docs/release.md). Политика конфиденциальности: [docs/privacy.md](docs/privacy.md).
+The phone is the server. Discovery: the PC sends UDP `CCNC?` to port 27184, and the phone answers `CCNC!|name|port|busy`.
+Stream: TCP 27183 with TLS 1.3, the phone's certificate is self-signed; after a handshake the phone sends packets of `u8 type | i64 pts | u32 length | data`
+(H.264 Annex-B and 48 kHz stereo Opus). Details are in `android/.../Protocol.kt` and `pc/ccnc/protocol.py`.
 
-**Проверка без телефона:** `python tools/fake_phone.py` имитирует телефон (тестовая картинка и тон 440 Гц),
-`python pc/tests/test_stream.py` — автоматический сквозной тест.
+## License and privacy
 
-## Протокол
+CCnC is distributed under the [GNU GPL version 3](LICENSE): you may use, change and share the code, but if you distribute
+modified versions, they must be open under GPL-3.0 too. There is no warranty.
 
-Телефон — сервер. Поиск: ПК шлёт UDP `CCNC?` на порт 27184, телефон отвечает `CCNC!|имя|порт|занят`.
-Поток: TCP 27183, после рукопожатия идут пакеты `u8 тип | i64 pts | u32 длина | данные`
-(H.264 Annex-B и PCM 48 кГц стерео). Подробности — `android/.../Protocol.kt` и `pc/ccnc/protocol.py`.
+Licenses of third-party components ship with the Windows build (`licenses/THIRD-PARTY.txt` and `uxplay/licenses/`):
+UxPlay is under GPL-3.0, Qt/PySide6 under LGPL-3.0, FFmpeg under LGPL-2.1, and the Onest font under OFL-1.1 (`pc/ccnc/fonts/OFL.txt`).
+FFmpeg for `CCnC.exe` is built with only the H.264 decoder (`pc/ffmpeg/`).
+
+CCnC does not collect any data: [privacy policy](docs/privacy.md).

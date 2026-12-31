@@ -58,7 +58,8 @@ class MainActivity : Activity() {
         audio.isChecked = prefs.getBoolean("audio", true)
         quality.check(if (prefs.getInt("maxSide", 1920) >= 1920) R.id.q1080 else R.id.q720)
         showResolutions()
-        if (resources.configuration.fontScale > 1.15f) { // крупный шрифт: подпись над переключателем
+        // Large font or a narrow screen: the label goes above the switch instead of being squeezed
+        if (resources.configuration.run { fontScale > 1.15f || screenWidthDp < 360 }) {
             val row = findViewById<LinearLayout>(R.id.quality_row)
             row.orientation = LinearLayout.VERTICAL
             row.gravity = Gravity.START
@@ -85,7 +86,7 @@ class MainActivity : Activity() {
         deny.setOnClickListener { StreamService.onAnswer?.invoke(false) }
     }
 
-    /** Картинка заходит под строку состояния, текст и кнопки не попадают под системные панели. */
+    /** The picture extends under the status bar; text and buttons stay clear of the system bars. */
     @Suppress("DEPRECATION")
     private fun setUpEdgeToEdge() {
         val metrics = resources.displayMetrics
@@ -114,7 +115,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Значки строки состояния: светлые на тёмной картинке, тёмные на бирюзовой. */
+    /** Status bar icons: light on the dark picture, dark on the teal one. */
     @Suppress("DEPRECATION")
     private fun setBarIcons(darkStatusIcons: Boolean) {
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -139,7 +140,7 @@ class MainActivity : Activity() {
         showResolution(R.id.q720, R.string.quality_smooth, "720p")
     }
 
-    /** «Чётче 1080p»: разрешение рядом, мельче и серым. */
+    /** "Sharper 1080p": the resolution goes next to the label, smaller and grey. */
     private fun showResolution(id: Int, name: Int, resolution: String) {
         val b = findViewById<RadioButton>(id)
         val grey = getColor(if (b.isChecked) R.color.muted_on_ink else R.color.muted_small)
@@ -152,7 +153,7 @@ class MainActivity : Activity() {
         b.text = text
     }
 
-    /** Строка из ресурсов с выделением; ^1 заменяется на arg как обычный текст. */
+    /** A styled string from resources; ^1 is replaced with arg as plain text. */
     private fun rich(id: Int, arg: String): CharSequence = TextUtils.expandTemplate(getText(id), arg)
 
     override fun onResume() {
@@ -176,7 +177,7 @@ class MainActivity : Activity() {
     private fun render(state: StreamService.State) {
         if (state !is StreamService.State.Waiting) helpOpen = false
         settings.visibility = if (isRunning()) View.GONE else View.VISIBLE
-        // Ссылка открывает справку, а в открытой справке предлагает забыть разрешённые компьютеры.
+        // The link opens help, and while help is open it offers to forget the allowed computers.
         val linkUseful = !helpOpen || StreamService.allowedPeers(this).isNotEmpty()
         help.visibility = if (state is StreamService.State.Waiting && linkUseful) View.VISIBLE else View.GONE
         help.setText(if (helpOpen) R.string.forget_link else R.string.help_link)
@@ -211,7 +212,7 @@ class MainActivity : Activity() {
                 title.setText(R.string.live_title)
                 details.text = listOfNotNull(
                     getString(R.string.live_text),
-                    // С Android 15 система сама останавливает показ при блокировке.
+                    // Since Android 15 the system itself stops the cast when the phone is locked.
                     if (Build.VERSION.SDK_INT >= 35) getString(R.string.live_lock) else null,
                     if (audio.isChecked) getString(R.string.live_audio) else null,
                 ).joinToString("\n\n")
@@ -226,7 +227,7 @@ class MainActivity : Activity() {
             is StreamService.State.Error -> {
                 stage.mode = Mode.ERROR
                 title.setText(R.string.error_title)
-                details.text = state.message
+                details.setText(state.messageId)
                 setMainButton(R.string.retry, R.drawable.btn_primary, R.color.on_teal)
             }
         }
@@ -253,7 +254,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        // Даже если звук не разрешили — экран всё равно транслируем.
+        // Even if audio was not allowed, we still cast the screen.
         if (requestCode == REQ_PERMISSIONS) askScreenCapture()
     }
 

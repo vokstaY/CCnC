@@ -1,6 +1,6 @@
-"""Складывает лицензии всего, что попало в CCnC.exe, в папку для пользователя.
+"""Collects the licences of everything bundled into CCnC.exe into a folder for the user.
 
-python pc/collect_licenses.py <папка-назначения> [папка сборки FFmpeg]
+python pc/collect_licenses.py <output-folder> [FFmpeg build folder]
 """
 import shutil
 import sys
@@ -10,11 +10,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PACKAGES = ["PySide6_Essentials", "shiboken6", "av", "numpy", "sounddevice", "cffi", "psutil", "pyinstaller"]
 NOTES = {
-    "PySide6_Essentials": "Qt и PySide6 используются по LGPL-3.0. Исходники: https://download.qt.io/official_releases/ "
-                          "и https://code.qt.io/cgit/pyside/pyside-setup.git. Сторонний код внутри Qt: "
+    "PySide6_Essentials": "Qt and PySide6 are used under LGPL-3.0. Sources: https://download.qt.io/official_releases/ "
+                          "and https://code.qt.io/cgit/pyside/pyside-setup.git. Third-party code inside Qt: "
                           "https://doc.qt.io/qt-6/licenses-used-in-qt.html",
-    "sounddevice": "Включает PortAudio (MIT): https://www.portaudio.com/license.html",
-    "pyinstaller": "Только загрузчик; его исключение из GPL разрешает распространять собранные программы.",
+    "sounddevice": "Includes PortAudio (MIT): https://www.portaudio.com/license.html",
+    "pyinstaller": "Only the bootloader; its GPL exception allows distributing the programs built with it.",
 }
 
 
@@ -28,17 +28,17 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE.parent / "LICENSE", out / "CCnC-LICENSE.txt")
     lines = [
-        "CCnC: GPL-3.0 (CCnC-LICENSE.txt), исходный код: https://github.com/vokstaY/CCnC", "",
-        "Сторонние компоненты CCnC для Windows", "=" * 38, "",
+        "CCnC: GPL-3.0 (CCnC-LICENSE.txt), source code: https://github.com/vokstaY/CCnC", "",
+        "Third-party components of CCnC for Windows", "=" * 42, "",
     ]
     for name in PACKAGES:
         dist = distribution(name)
         meta = dist.metadata
-        lines.append(f"{name} {dist.version}: {meta.get('License-Expression') or meta.get('License') or 'см. файлы'}")
+        lines.append(f"{name} {dist.version}: {meta.get('License-Expression') or meta.get('License') or 'see files'}")
         if name in NOTES:
             lines.append(f"    {NOTES[name]}")
         for f in filter(is_license, dist.files or []):
-            # у numpy несколько файлов LICENSE в разных папках, поэтому сохраняем вложенность
+            # numpy has several LICENSE files in different folders, so keep the nesting
             inner = f.parts[f.parts.index("licenses") + 1:] if "licenses" in f.parts else (f.name,)
             target = (out / name).joinpath(*inner)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -46,7 +46,7 @@ def main():
     python_license = Path(sys.base_prefix) / "LICENSE.txt"
     if python_license.is_file():
         shutil.copy(python_license, out / "Python-LICENSE.txt")
-    lines.append(f"Python {sys.version.split()[0]}: PSF-2.0 (Python-LICENSE.txt, там же OpenSSL, libffi и др.)")
+    lines.append(f"Python {sys.version.split()[0]}: PSF-2.0 (Python-LICENSE.txt, also covers OpenSSL, libffi and others)")
     if len(sys.argv) > 2:
         ffmpeg = Path(sys.argv[2])
         shutil.copy(ffmpeg / "LICENSE.txt", out / "FFmpeg-LGPL-2.1.txt")
@@ -56,8 +56,8 @@ def main():
         shutil.copy(text, out / text.name)
     lines += [
         "",
-        "Библиотеки под LGPL лежат отдельными DLL в папке _internal: их можно заменить своими сборками.",
-        "Модуль AirPlay (папка uxplay, если она есть) — отдельная программа под GPL-3.0, см. uxplay/README.txt.",
+        "LGPL libraries are separate DLLs in the _internal folder: you can replace them with your own builds.",
+        "The AirPlay module (the uxplay folder, if present) is a separate program under GPL-3.0, see uxplay/README.txt.",
     ]
     (out / "THIRD-PARTY.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

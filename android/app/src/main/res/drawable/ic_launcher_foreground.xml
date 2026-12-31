@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Иконка CCnC (A2): три C расходятся как волны трансляции, квадрат = экран ПК. -->
+<!-- CCnC icon (A2): three Cs spread like broadcast waves, the square is the PC screen. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Масштаб 0.82, чтобы рисунок помещался в безопасную зону адаптивной иконки (66dp). -->
+    <!-- Scale 0.82 so that the drawing fits the adaptive icon safe zone (66dp). -->
     <group
         android:pivotX="54"
         android:pivotY="54"

@@ -5,16 +5,18 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.util.Log
 
 /**
- * Захватывает звук, который проигрывают приложения на телефоне (Android 10+).
- * Важно: приложения могут запретить захват своего звука (часть стримингов, звонки).
+ * Captures the sound that apps play on the phone (Android 10+).
+ * Note: apps can forbid capturing their sound (some streaming services, calls).
  */
 class AudioCapture(
     private val projection: MediaProjection,
-    private val sink: (ptsUs: Long, data: ByteArray, len: Int) -> Unit,
+    private val sink: (type: Int, ptsUs: Long, data: ByteArray, len: Int) -> Unit,
 ) {
     private var record: AudioRecord? = null
     private var thread: Thread? = null
@@ -22,7 +24,7 @@ class AudioCapture(
     @Volatile
     private var running = false
 
-    /** @return true, если захват звука удалось запустить. */
+    /** @return true if audio capture has started. */
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
         return try {
@@ -61,10 +63,76 @@ class AudioCapture(
 
     private fun loop(r: AudioRecord) {
         val buf = ByteArray(CHUNK_BYTES)
-        while (running) {
-            val n = r.read(buf, 0, buf.size)
-            if (n > 0) sink(System.nanoTime() / 1000, buf, n)
-            else if (n < 0) break
+        var opus = createOpus()
+        try {
+            while (running) {
+                val n = r.read(buf, 0, buf.size)
+                if (n < 0) break
+                if (n == 0) continue
+                val now = System.nanoTime() / 1000
+                val encoder = opus
+                if (encoder == null) {
+                    sink(Protocol.TYPE_AUDIO_PCM, now, buf, n)
+                    continue
+                }
+                try {
+                    encode(encoder, now, buf, n)
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Opus failed, sending plain sound", e)
+                    encoder.release()
+                    opus = null
+                }
+            }
+        } finally {
+            opus?.release()
+        }
+    }
+
+    /** Plain sound takes 1.5 Mbps, which a busy Wi-Fi may not have to spare; Opus takes a tenth of that. */
+    private fun createOpus(): MediaCodec? {
+        var c: MediaCodec? = null
+        return try {
+            c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+            val f = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_OPUS, Protocol.AUDIO_SAMPLE_RATE, Protocol.AUDIO_CHANNELS
+            )
+            f.setInteger(MediaFormat.KEY_BIT_RATE, OPUS_BIT_RATE)
+            c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            c.start()
+            c
+        } catch (e: Exception) {
+            Log.w(TAG, "no Opus encoder, sending plain sound", e)
+            c?.release()
+            null
+        }
+    }
+
+    private val info = MediaCodec.BufferInfo()
+
+    private fun encode(c: MediaCodec, ptsUs: Long, pcm: ByteArray, len: Int) {
+        var index = c.dequeueInputBuffer(0)
+        if (index < 0) {
+            drain(c, ptsUs)
+            index = c.dequeueInputBuffer(20_000)
+        }
+        if (index >= 0) {
+            c.getInputBuffer(index)!!.apply { clear(); put(pcm, 0, len) }
+            c.queueInputBuffer(index, 0, len, ptsUs, 0)
+        }
+        drain(c, ptsUs)
+    }
+
+    private fun drain(c: MediaCodec, ptsUs: Long) {
+        while (true) {
+            val index = c.dequeueOutputBuffer(info, 0)
+            if (index == MediaCodec.INFO_TRY_AGAIN_LATER) return
+            if (index < 0) continue
+            if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                val packet = ByteArray(info.size)
+                c.getOutputBuffer(index)!!.apply { position(info.offset); get(packet) }
+                sink(Protocol.TYPE_AUDIO_OPUS, ptsUs, packet, packet.size)
+            }
+            c.releaseOutputBuffer(index, false)
         }
     }
 
@@ -83,7 +151,8 @@ class AudioCapture(
 
     companion object {
         private const val TAG = "CCnC"
-        // 10 мс стерео 16 бит при 48 кГц
+        // 10 ms of 16-bit stereo at 48 kHz
         const val CHUNK_BYTES = 480 * 2 * 2
+        private const val OPUS_BIT_RATE = 128_000
     }
 }

@@ -5,47 +5,51 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 
-/** Одно подключение программы на ПК. Пакеты пишут потоки видео и звука, поэтому send() синхронизирован. */
-class ClientSession(
-    private val socket: Socket,
+/** One connection from the PC program. The video and audio threads both write packets, so send() is synchronized. */
+class ClientSession private constructor(
+    private val raw: Socket,
+    private val socket: SSLSocket,
+    private val unknownName: String,
     private val onClosed: (ClientSession) -> Unit,
 ) {
     private val input = DataInputStream(socket.getInputStream())
     private val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 128 * 1024))
     private val closed = AtomicBoolean(false)
 
-    var peerName: String = "ПК"
+    var peerName: String = unknownName
         private set
 
-    /** Постоянный случайный ключ ПК, чтобы не спрашивать о нём каждый раз. null у старых версий CCnC. */
-    var peerKey: String? = null
+    /** Permanent key of the PC for this phone, so we don't ask about it every time. */
+    var peerKey: String = ""
         private set
+
+    val localAddress: String = socket.localAddress?.hostAddress.orEmpty()
 
     val address: String = socket.inetAddress?.hostAddress.orEmpty()
 
     val isClosed: Boolean get() = closed.get()
 
-    /** Читает приветствие ПК. Возвращает false, если это не наша программа. */
+    /** Reads the PC's greeting. Returns false if it is not our program. */
     fun readHello(): Boolean {
         return try {
-            socket.soTimeout = 5000
             val magic = ByteArray(4)
             input.readFully(magic)
             if (String(magic, Charsets.US_ASCII) != Protocol.MAGIC) return false
             val version = input.readUnsignedByte()
-            if (version < 1) return false
+            if (version < Protocol.VERSION) return false
             val nameLen = input.readUnsignedShort()
             val name = ByteArray(nameLen)
             input.readFully(name)
-            // Имя показываем в вопросе «Разрешить этому ПК?», поэтому убираем переносы и обрезаем.
-            peerName = String(name, Charsets.UTF_8).filterNot { it.isISOControl() }.trim().take(60).ifBlank { "ПК" }
-            if (version >= 2) {
-                val key = ByteArray(Protocol.PEER_KEY_BYTES)
-                input.readFully(key)
-                peerKey = key.joinToString("") { "%02x".format(it) }
-            }
+            // The name appears in the "Allow this PC?" question, so strip line breaks and cut it short.
+            peerName = String(name, Charsets.UTF_8).filterNot { it.isISOControl() }.trim().take(60).ifBlank { unknownName }
+            val key = ByteArray(Protocol.PEER_KEY_BYTES)
+            input.readFully(key)
+            peerKey = key.joinToString("") { "%02x".format(it) }
             socket.soTimeout = 0
             true
         } catch (_: Exception) {
@@ -91,18 +95,29 @@ class ClientSession(
         send(Protocol.TYPE_VIDEO_SIZE, 0, b, 8)
     }
 
-    /** Сообщает ПК причину конца трансляции. Не ждёт дольше [timeoutMs], если сеть стоит. */
+    /**
+     * Once a second, for the numbers the PC shows with the I key: 6 x i32: Wi-Fi frequency in MHz (0 if this
+     * connection does not use Wi-Fi), signal in dBm, link speed in Mbps, encoded frames per second,
+     * video bitrate in kbps, percentage of time spent waiting for the network.
+     */
+    fun sendStats(vararg values: Int) {
+        val b = ByteBuffer.allocate(4 * values.size)
+        values.forEach { b.putInt(it) }
+        send(Protocol.TYPE_PHONE_STATS, 0, b.array(), b.capacity())
+    }
+
+    /** Tells the PC why the cast ended. Waits no longer than [timeoutMs] if the network is stuck. */
     fun sendEnd(reason: Int, timeoutMs: Long = 500) {
         val t = Thread({ send(Protocol.TYPE_END, 0, byteArrayOf(reason.toByte()), 1) }, "ccnc-end")
         t.start()
         try { t.join(timeoutMs) } catch (_: InterruptedException) {}
     }
 
-    /** Ждёт, пока ПК закроет соединение (ПК ничего не шлёт после приветствия). */
+    /** Waits until the PC closes the connection (the PC sends nothing after the greeting). */
     fun watchDisconnect() {
         Thread({
             try {
-                while (input.read() >= 0) { /* игнорируем */ }
+                while (input.read() >= 0) { /* ignore */ }
             } catch (_: Exception) {
             }
             close()
@@ -111,10 +126,35 @@ class ClientSession(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        try {
-            socket.close()
-        } catch (_: Exception) {
+        // Close the TCP socket first: closing TLS wants to say goodbye and would wait for a stuck network.
+        for (s in listOf(raw, socket)) {
+            try {
+                s.close()
+            } catch (_: Exception) {
+            }
         }
         onClosed(this)
+    }
+
+    companion object {
+        private const val HELLO_TIMEOUT_MS = 5000
+        private const val SEND_BUFFER_BYTES = 64 * 1024
+        private const val DSCP_AF41 = 34  // RFC 8325: multimedia conferencing
+
+        /** Encrypts a new connection. Throws if the other side does not speak TLS. */
+        fun open(raw: Socket, tls: SSLContext, unknownName: String, onClosed: (ClientSession) -> Unit): ClientSession {
+            raw.tcpNoDelay = true
+            // Ask Wi-Fi to treat this as video (WMM access category AC_VI), ahead of ordinary downloads.
+            try { raw.trafficClass = DSCP_AF41 shl 2 } catch (_: IOException) {}
+            // About 0.1 s of video. A bigger queue only adds delay and hides a slow network from BitrateControl.
+            raw.sendBufferSize = SEND_BUFFER_BYTES
+            raw.soTimeout = HELLO_TIMEOUT_MS
+            val socket = tls.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, raw.port, true) as SSLSocket
+            socket.useClientMode = false
+            socket.enabledProtocols = arrayOf("TLSv1.3")
+            socket.soTimeout = HELLO_TIMEOUT_MS
+            socket.startHandshake()
+            return ClientSession(raw, socket, unknownName, onClosed)
+        }
     }
 }

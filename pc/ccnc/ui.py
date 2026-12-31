@@ -1,6 +1,6 @@
-"""Внешний вид CCnC: цвета, шрифт и собственные виджеты.
+"""The look of CCnC: colours, font and custom widgets.
 
-Дуги из иконки служат индикатором: по ним видно, что сейчас происходит.
+The arcs of the icon double as an indicator: they show what is happening right now.
 """
 import math
 import sys
@@ -84,7 +84,7 @@ def load_fonts():
 
 
 def animations_enabled() -> bool:
-    """Уважаем настройку Windows «Эффекты анимации»."""
+    """Respects the Windows "Animation effects" setting."""
     if sys.platform != "win32":
         return True
     try:
@@ -97,10 +97,10 @@ def animations_enabled() -> bool:
 
 
 class ArcStage(QWidget):
-    """Три дуги из иконки и квадрат-экран. Состояния: idle, search, found, error."""
+    """The three arcs of the icon and the square "screen". States: idle, search, found, error."""
 
     WIDTH = 360
-    GAP = 40  # половина разрыва буквы C, в градусах
+    GAP = 40  # half the gap in the letter C, in degrees
 
     def __init__(self):
         super().__init__()
@@ -148,9 +148,9 @@ class ArcStage(QWidget):
         p = QPainter(self)
         p.fillRect(self.rect(), self.background)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fit = self.width() / self.WIDTH  # в узком окне рисунок уменьшается вместе с полем
+        fit = self.width() / self.WIDTH  # in a narrow window the drawing shrinks together with its area
         p.translate(100 * fit, self.height() / 2)
-        k = 8 * fit  # масштаб иконки; дуги рисуем сразу крупно, иначе Qt искажает мелкие кривые
+        k = 8 * fit  # icon scale; draw the arcs large right away, otherwise Qt distorts small curves
         dim, grey = "#343A46", "#596070"
         outer, inner = {"idle": (dim, TEAL), "error": (dim, grey)}.get(self.state, ("#E9ECF1", TEAL))
         for i, (r, color) in enumerate(((10, inner), (19.5, outer), (29, outer))):
@@ -168,12 +168,12 @@ class ArcStage(QWidget):
         p.scale(k, k)
         p.setPen(Qt.PenStyle.NoPen)
         p.translate(27, 0)
-        if self.state == "found":  # квадрат стал телефоном
+        if self.state == "found":  # the square has become a phone
             p.setBrush(QColor(TEAL))
             p.drawRoundedRect(QRectF(-3.45, -6.9, 6.9, 13.8), 1.2, 1.2)
             p.setBrush(QColor(ON_TEAL))
             p.drawRoundedRect(QRectF(-0.95, 5.2, 1.9, 0.5), 0.25, 0.25)
-        elif self.state == "error":  # квадрат выпал
+        elif self.state == "error":  # the square has dropped out
             p.translate(0, 12)
             p.rotate(18)
             p.fillRect(QRectF(-3, -3, 6, 6), QColor(grey))
@@ -182,10 +182,10 @@ class ArcStage(QWidget):
 
 
 class SplitPage(QWidget):
-    """Рисунок слева, содержимое справа. Когда окно сжимают, сначала уменьшается и исчезает рисунок."""
+    """Drawing on the left, content on the right. As the window shrinks, the drawing gets smaller first, then disappears."""
 
-    SIDE = 480        # столько места содержимому хватает с запасом
-    MIN_STAGE = 160   # уже этого рисунок прячем
+    SIDE = 480        # enough room for the content, with a margin
+    MIN_STAGE = 160   # hide the drawing below this width
 
     def __init__(self, stage: QWidget, side: QWidget, name: str):
         super().__init__(objectName=name)
@@ -206,7 +206,7 @@ class SplitPage(QWidget):
         self._arrange()
 
     def event(self, event):
-        if event.type() == QEvent.Type.LayoutRequest:  # содержимое сменилось: минимум окна мог измениться
+        if event.type() == QEvent.Type.LayoutRequest:  # the content changed, so the minimum window size may have changed
             self.updateGeometry()
             self._arrange()
         return super().event(event)
@@ -219,7 +219,7 @@ class SplitPage(QWidget):
 
 
 class PageScroll(QScrollArea):
-    """Содержимое, которое в низком окне прокручивается, а в узком не обрезается по ширине."""
+    """Content that scrolls in a short window and is not cut off horizontally in a narrow one."""
 
     def __init__(self, page: QWidget):
         super().__init__()
@@ -240,7 +240,7 @@ class PageScroll(QScrollArea):
 
 
 class PhoneGlyph(QWidget):
-    """Контур телефона в карточке устройства."""
+    """Phone outline in a device card."""
 
     def __init__(self):
         super().__init__()
@@ -256,7 +256,7 @@ class PhoneGlyph(QWidget):
 
 
 class ElidedLabel(QLabel):
-    """Однострочная подпись: длинное имя обрезается многоточием."""
+    """One-line label: a long name is cut with an ellipsis."""
 
     def __init__(self, text: str, name: str):
         super().__init__(text, objectName=name)
@@ -271,7 +271,7 @@ class ElidedLabel(QLabel):
 
 
 class ComboBox(QComboBox):
-    """Список со стрелкой в стиле CCnC (стили Qt прячут стандартную)."""
+    """Drop-down list with a CCnC-style arrow (Qt style sheets hide the standard one)."""
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -284,7 +284,7 @@ class ComboBox(QComboBox):
 
 
 class IconButton(QAbstractButton):
-    """Кнопка-значок на панели просмотра: sound, muted, full."""
+    """Icon button on the viewer bar: sound, muted, full."""
 
     def __init__(self, icon: str, name: str):
         super().__init__()
