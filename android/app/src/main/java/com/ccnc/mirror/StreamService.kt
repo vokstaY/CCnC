@@ -28,6 +28,7 @@ import android.view.Display
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import javax.net.ssl.SSLContext
+import kotlin.math.roundToInt
 
 class StreamService : Service() {
 
@@ -59,7 +60,7 @@ class StreamService : Service() {
     private var serverSocket: ServerSocket? = null
     private var discovery: DiscoveryResponder? = null
     private var multicastLock: WifiManager.MulticastLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
+    private var wifiLocks = emptyList<WifiManager.WifiLock>()
     private var screenLock: PowerManager.WakeLock? = null
 
     private var audioEnabled = true
@@ -159,8 +160,12 @@ class StreamService : Service() {
 
             val wifi = applicationContext.getSystemService(WifiManager::class.java)
             multicastLock = wifi.createMulticastLock("ccnc").apply { setReferenceCounted(false); acquire() }
-            wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ccnc")
-                .apply { setReferenceCounted(false); acquire() }
+            // Low latency works only while CCnC itself is on the screen. The older mode has no such condition,
+            // though many phones with Android 14+ treat it as low latency too.
+            @Suppress("DEPRECATION")
+            wifiLocks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).map {
+                wifi.createWifiLock(it, "ccnc").apply { setReferenceCounted(false); acquire() }
+            }
 
             // FLAG_KEEP_SCREEN_ON works only in the CCnC window, while people usually cast other apps.
             @Suppress("DEPRECATION")
@@ -280,7 +285,7 @@ class StreamService : Service() {
         val size = captureSize()
         currentSize = size
         val enc = ScreenEncoder(
-            vd, dpi, bitRate,
+            vd, dpi, refreshRate(), bitRate,
             sink = { type, pts, data, len -> s.send(type, pts, data, len) },
             onSize = { w, h -> s.sendSize(w, h) },
         )
@@ -293,14 +298,35 @@ class StreamService : Service() {
             return
         }
         encoder = enc
+        Thread({ statsLoop(s, enc) }, "ccnc-stats").start()
 
         if (audioEnabled) {
             val projection = projection ?: return
-            val a = AudioCapture(projection) { pts, data, len -> s.send(Protocol.TYPE_AUDIO_PCM, pts, data, len) }
+            val a = AudioCapture(projection) { type, pts, data, len -> s.send(type, pts, data, len) }
             if (a.start()) audio = a
         }
         screenLock?.acquire()  // released in onSessionClosed
         setState(State.Streaming(s.peerName))
+    }
+
+    private fun statsLoop(s: ClientSession, enc: ScreenEncoder) {
+        val wifi = applicationContext.getSystemService(WifiManager::class.java)
+        var frames = enc.frames
+        while (!s.isClosed) {
+            Thread.sleep(1000)
+            @Suppress("DEPRECATION")
+            val info = wifi.connectionInfo
+            @Suppress("DEPRECATION")
+            val ip = info?.ipAddress ?: 0
+            val address = (0..3).joinToString(".") { (ip ushr (8 * it) and 0xFF).toString() }
+            val onWifi = info != null && address == s.localAddress
+            val now = enc.frames
+            s.sendStats(
+                if (onWifi) info!!.frequency else 0, if (onWifi) info!!.rssi else 0,
+                if (onWifi) info!!.linkSpeed else 0, now - frames, enc.bitRate / 1000, enc.busyPercent,
+            )
+            frames = now
+        }
     }
 
     private fun onSessionClosed(s: ClientSession) {
@@ -317,6 +343,12 @@ class StreamService : Service() {
         encoder = null
         session = null
         if (projection != null) setState(State.Waiting(NetUtil.localIpv4Addresses()))
+    }
+
+    /** The highest refresh rate of the screen: the system changes the current one all the time. */
+    private fun refreshRate(): Int {
+        val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        return display.supportedModes.maxOf { it.refreshRate }.roundToInt().coerceIn(60, 120)
     }
 
     /** Picture size: same as the screen, but the long side is at most maxSide; a multiple of 8. */
@@ -349,7 +381,7 @@ class StreamService : Service() {
             virtualDisplay = null
             p?.stop()
             multicastLock?.release()
-            wifiLock?.release()
+            wifiLocks.forEach { it.release() }
             synchronized(done) { done.notifyAll() }
         }
         synchronized(done) {

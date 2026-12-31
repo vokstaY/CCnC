@@ -21,8 +21,8 @@ except Exception:  # no PortAudio: work without sound
     sd = None
 
 AV_CODEC_FLAG_LOW_DELAY = 1 << 19
-MAX_BACKLOG = 60       # frames in the queue after which we jump to a recent keyframe
-MAX_FRAME_GAP = 0.1    # if the decoder falls behind, show at least one frame in this time, s
+MAX_BACKLOG = 120      # frames in the queue after which we jump to a recent keyframe
+MAX_READY = 30         # decoded frames that wait for their time
 HANDSHAKE_TIMEOUT = 10  # the phone creates its certificate on the first connection, s
 APPROVAL_TIMEOUT = 75  # the phone waits 60 s for an answer, then closes the connection itself
 
@@ -123,6 +123,75 @@ class AudioPlayer:
         outdata[:] = chunk
 
 
+class OpusDecoder:
+    """Opus packets to 16-bit PCM."""
+
+    def __init__(self):
+        self._ctx = av.CodecContext.create("opus", "r")
+        self._ctx.sample_rate = P.AUDIO_SAMPLE_RATE
+        self._ctx.layout = "stereo"
+
+    def decode(self, packet: bytes) -> bytes:
+        try:
+            frames = self._ctx.decode(av.Packet(packet))
+        except av.error.FFmpegError:
+            return b""
+        # float planes, one per channel -> interleaved int16
+        return b"".join((np.clip(f.to_ndarray(), -1, 1) * 32767).astype("<i2").T.tobytes() for f in frames)
+
+
+class Pacer:
+    """Decides when to show each frame, so that uneven delivery over Wi-Fi does not look like stutter.
+
+    A frame is due at its capture time plus the fastest recent trip plus a small delay. The delay follows
+    the network: a few milliseconds when it is steady, up to MAX_DELAY when frames come in bunches.
+    Times come from perf_counter(): on Windows monotonic() moves in steps of 16 ms, a whole frame.
+    """
+
+    MAX_DELAY = 0.1    # s
+    WINDOW = 4.0       # how long we remember the trips, s
+
+    def __init__(self):
+        self.delay = 0.0
+        self.refresh_rate = 60.0           # of the PC's screen
+        self._trips = collections.deque()  # (arrival, arrival - capture)
+        self._lock = threading.Lock()      # the network and decoding threads both use the trips
+        self._last = None                  # capture time of the last frame passed for display
+
+    def arrived(self, now: float, pts: float):
+        trip = now - pts
+        with self._lock:
+            if self._trips and abs(trip - self._trips[-1][1]) > 5:  # another clock: the phone restarted its video
+                self._trips.clear()
+                self._last = None
+            self._trips.append((now, trip))
+            while now - self._trips[0][0] > self.WINDOW:
+                self._trips.popleft()
+
+    def due(self, pts: float) -> float:
+        with self._lock:
+            trips = sorted(t for _, t in self._trips)
+        if not trips:
+            return 0.0
+        late = trips[int(len(trips) * 0.97)] - trips[0]
+        self.delay = min(self.MAX_DELAY, max(late, self.delay - 0.0003))  # up at once, down slowly
+        return pts + trips[0] + self.delay
+
+    @property
+    def late(self) -> float:
+        return 1 / self.refresh_rate
+
+    def wanted(self, pts: float) -> bool:
+        """False if the PC's screen cannot show this frame because it is too close to the previous one.
+
+        A 60 Hz screen gets every second frame of a 120 Hz phone, a 120 Hz screen gets them all.
+        """
+        if self._last is not None and 0 <= pts - self._last < 0.6 / self.refresh_rate:
+            return False
+        self._last = pts
+        return True
+
+
 class StreamClient(QObject):
     """Connects to the phone and emits frames through the frame_ready signal."""
 
@@ -141,18 +210,28 @@ class StreamClient(QObject):
         self.audio = AudioPlayer()
         self._sock = None
         self._stop = threading.Event()
-        self._video_q: "queue.Queue[tuple[int, bytes] | None]" = queue.Queue()
+        self._video_q: "queue.Queue[tuple[int, bytes, float] | None]" = queue.Queue()
         self._threads: list[threading.Thread] = []
         self._frames = 0
+        self._pacer = Pacer()
+        self._ready = collections.deque()  # decoded frames: (frame, capture time, when to show it)
+        self._ready_changed = threading.Condition()
+        self._opus = OpusDecoder()
+        self.phone_stats = None  # latest numbers from the phone, see P.PHONE_STATS
         self.end_reason = 0  # why the phone ended the cast (P.END_*), 0 if it did not say
 
     # --- control ---
     def start(self):
         t = threading.Thread(target=self._net_loop, name="ccnc-net", daemon=True)
         d = threading.Thread(target=self._decode_loop, name="ccnc-decode", daemon=True)
-        self._threads = [t, d]
-        t.start()
-        d.start()
+        s = threading.Thread(target=self._show_loop, name="ccnc-show", daemon=True)
+        self._threads = [t, d, s]
+        for thread in self._threads:
+            thread.start()
+
+    def set_refresh_rate(self, hz: float):
+        """Of the screen that shows the picture."""
+        self._pacer.refresh_rate = max(hz, 30.0)
 
     def stop(self):
         self._stop.set()
@@ -164,6 +243,8 @@ class StreamClient(QObject):
                 pass
             sock.close()
         self._video_q.put(None)
+        with self._ready_changed:
+            self._ready_changed.notify_all()
         self.audio.stop()
 
     # --- network ---
@@ -197,23 +278,32 @@ class StreamClient(QObject):
                 self.audio.start()
             self.connected.emit(name, has_audio and self.audio.error is None)
 
-            last_stats = time.monotonic()
+            last_stats = time.perf_counter()
             received = 0
             while not self._stop.is_set():
-                ptype, _pts, payload = P.read_packet(sock)
+                ptype, pts, payload = P.read_packet(sock)
                 received += len(payload)
                 if ptype == P.TYPE_AUDIO_PCM:
                     self.audio.feed(payload)
+                elif ptype == P.TYPE_AUDIO_OPUS:
+                    self.audio.feed(self._opus.decode(payload))
+                elif ptype == P.TYPE_PHONE_STATS and len(payload) >= P.PHONE_STATS.size:
+                    self.phone_stats = P.PHONE_STATS.unpack_from(payload)
                 elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
-                    self._video_q.put((ptype, payload))
+                    pts /= 1e6
+                    if ptype != P.TYPE_VIDEO_CONFIG:
+                        self._pacer.arrived(time.perf_counter(), pts)
+                    self._video_q.put((ptype, payload, pts))
                 elif ptype == P.TYPE_END and payload:
                     self.end_reason = payload[0]
-                now = time.monotonic()
+                now = time.perf_counter()
                 if now - last_stats >= 1.0:
                     dt = now - last_stats
                     fps = self._frames / dt
                     self._frames = 0
-                    self.stats.emit(tr("stats", fps=fps, mbps=received * 8 / dt / 1e6))
+                    self.stats.emit(tr("stats", fps=fps, mbps=received * 8 / dt / 1e6)
+                                    + tr("stats_delay", ms=self._pacer.delay * 1000)
+                                    + self._phone_text())
                     received = 0
                     last_stats = now
         except Exception as e:
@@ -228,6 +318,15 @@ class StreamClient(QObject):
             if not self._stop.is_set():
                 self.disconnected.emit()
 
+    def _phone_text(self) -> str:
+        if self.phone_stats is None:
+            return ""
+        mhz, dbm, link, fps, kbps, busy = self.phone_stats
+        text = "\n" + tr("stats_phone", fps=fps, mbps=kbps / 1000, busy=busy)
+        if mhz:
+            text += f" · Wi-Fi {mhz / 1000:.1f} GHz, {dbm} dBm, {link} Mbps"
+        return text
+
     # --- decoding ---
     def _decode_loop(self):
         ctx = av.CodecContext.create("h264", "r")
@@ -241,8 +340,6 @@ class StreamClient(QObject):
             pass
         config = b""
         started = False
-        waiting = None    # last decoded frame that has not been shown yet
-        last_shown = 0.0
         backlog = collections.deque()  # taken from the queue but not decoded yet
         while not self._stop.is_set():
             if not backlog:
@@ -252,28 +349,47 @@ class StreamClient(QObject):
             item = backlog.popleft()
             if item is None:
                 break
-            ptype, data = item
+            ptype, data, pts = item
             if ptype == P.TYPE_VIDEO_CONFIG:
                 config = data
-            elif started or ptype == P.TYPE_VIDEO_KEYFRAME:
-                started = True
-                if ptype == P.TYPE_VIDEO_KEYFRAME:
-                    data = config + data
-                # Never drop frames while waiting for a keyframe: a still phone screen sends
-                # no new ones, and the picture would freeze. So decode everything, even after an error.
-                try:
-                    for frame in ctx.decode(av.Packet(data)):
-                        waiting = frame
-                except av.error.FFmpegError:
-                    pass
-            # Behind schedule: skip only the display, it costs more than decoding. The last frame is always shown.
-            more = backlog or not self._video_q.empty()
-            behind = more and time.monotonic() - last_shown < MAX_FRAME_GAP
-            if waiting is None or behind:
                 continue
-            img = self._to_qimage(waiting)
-            waiting = None
-            last_shown = time.monotonic()
+            if not started and ptype != P.TYPE_VIDEO_KEYFRAME:
+                continue
+            started = True
+            if ptype == P.TYPE_VIDEO_KEYFRAME:
+                data = config + data
+            # Never drop frames while waiting for a keyframe: a still phone screen sends
+            # no new ones, and the picture would freeze. So decode everything, even after an error.
+            try:
+                frames = ctx.decode(av.Packet(data))
+            except av.error.FFmpegError:
+                continue
+            if frames:
+                with self._ready_changed:
+                    self._ready.append((frames[-1], pts, self._pacer.due(pts)))
+                    while len(self._ready) > MAX_READY:
+                        self._ready.popleft()
+                    self._ready_changed.notify_all()
+
+    def _show_loop(self):
+        """Shows decoded frames on time. A separate thread, so that waiting does not hold up the decoder."""
+        while True:
+            with self._ready_changed:
+                self._ready_changed.wait_for(lambda: self._ready or self._stop.is_set())
+                if self._stop.is_set():
+                    return
+                frame, pts, due = self._ready.popleft()
+            # Not Event.wait(): on Windows it oversleeps by up to 16 ms, a whole frame.
+            time.sleep(max(0.0, due - time.perf_counter()))
+            with self._ready_changed:
+                # Late by a whole refresh of the screen: the newest due frame wins.
+                while self._ready and self._ready[0][2] <= time.perf_counter() - self._pacer.late:
+                    frame, pts, due = self._ready.popleft()
+                if not self._pacer.wanted(pts):
+                    # Too close to the previous frame. It is still shown if the screen has stopped and no newer one comes.
+                    if self._ready_changed.wait_for(lambda: self._ready or self._stop.is_set(), 0.03):
+                        continue
+            img = self._to_qimage(frame)
             if img is not None:
                 self._frames += 1
                 self.frame_ready.emit(img)
@@ -295,9 +411,9 @@ class StreamClient(QObject):
     @staticmethod
     def _to_qimage(frame) -> QImage | None:
         try:
-            rgb = np.ascontiguousarray(frame.to_ndarray(format="rgb24"))
+            bgra = frame.reformat(format="bgra")
+            plane = bgra.planes[0]
+            # RGB32 is what Qt paints fastest. copy() detaches the picture from the FFmpeg buffer.
+            return QImage(memoryview(plane), bgra.width, bgra.height, plane.line_size, QImage.Format.Format_RGB32).copy()
         except Exception:
             return None
-        h, w, _ = rgb.shape
-        img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format.Format_RGB888)
-        return img.copy()  # detach from the numpy buffer

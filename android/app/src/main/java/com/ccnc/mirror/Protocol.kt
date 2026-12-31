@@ -26,9 +26,11 @@ object Protocol {
     const val TYPE_VIDEO_CONFIG = 1   // SPS/PPS (Annex-B)
     const val TYPE_VIDEO_FRAME = 2    // regular H.264 frame
     const val TYPE_VIDEO_KEYFRAME = 3 // H.264 keyframe
-    const val TYPE_AUDIO_PCM = 4      // PCM s16le, 48 kHz, stereo
+    const val TYPE_AUDIO_PCM = 4      // PCM s16le, 48 kHz, stereo; only if the phone has no Opus encoder
     const val TYPE_VIDEO_SIZE = 5     // i32 width, i32 height
     const val TYPE_END = 6            // u8 reason: the phone ended the cast itself
+    const val TYPE_AUDIO_OPUS = 7     // one Opus packet, 48 kHz, stereo
+    const val TYPE_PHONE_STATS = 8    // see [ClientSession.sendStats]
 
     const val END_LOCKED = 1          // the phone was locked and Android stopped the cast
 

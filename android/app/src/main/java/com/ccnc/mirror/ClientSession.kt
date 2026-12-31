@@ -5,6 +5,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -26,6 +27,8 @@ class ClientSession private constructor(
     /** Permanent key of the PC for this phone, so we don't ask about it every time. */
     var peerKey: String = ""
         private set
+
+    val localAddress: String = socket.localAddress?.hostAddress.orEmpty()
 
     val address: String = socket.inetAddress?.hostAddress.orEmpty()
 
@@ -92,6 +95,17 @@ class ClientSession private constructor(
         send(Protocol.TYPE_VIDEO_SIZE, 0, b, 8)
     }
 
+    /**
+     * Once a second, for the numbers the PC shows with the I key: 6 x i32: Wi-Fi frequency in MHz (0 if this
+     * connection does not use Wi-Fi), signal in dBm, link speed in Mbps, encoded frames per second,
+     * video bitrate in kbps, percentage of time spent waiting for the network.
+     */
+    fun sendStats(vararg values: Int) {
+        val b = ByteBuffer.allocate(4 * values.size)
+        values.forEach { b.putInt(it) }
+        send(Protocol.TYPE_PHONE_STATS, 0, b.array(), b.capacity())
+    }
+
     /** Tells the PC why the cast ended. Waits no longer than [timeoutMs] if the network is stuck. */
     fun sendEnd(reason: Int, timeoutMs: Long = 500) {
         val t = Thread({ send(Protocol.TYPE_END, 0, byteArrayOf(reason.toByte()), 1) }, "ccnc-end")
@@ -124,10 +138,16 @@ class ClientSession private constructor(
 
     companion object {
         private const val HELLO_TIMEOUT_MS = 5000
+        private const val SEND_BUFFER_BYTES = 64 * 1024
+        private const val DSCP_AF41 = 34  // RFC 8325: multimedia conferencing
 
         /** Encrypts a new connection. Throws if the other side does not speak TLS. */
         fun open(raw: Socket, tls: SSLContext, unknownName: String, onClosed: (ClientSession) -> Unit): ClientSession {
             raw.tcpNoDelay = true
+            // Ask Wi-Fi to treat this as video (WMM access category AC_VI), ahead of ordinary downloads.
+            try { raw.trafficClass = DSCP_AF41 shl 2 } catch (_: IOException) {}
+            // About 0.1 s of video. A bigger queue only adds delay and hides a slow network from BitrateControl.
+            raw.sendBufferSize = SEND_BUFFER_BYTES
             raw.soTimeout = HELLO_TIMEOUT_MS
             val socket = tls.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, raw.port, true) as SSLSocket
             socket.useClientMode = false

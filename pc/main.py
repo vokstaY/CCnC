@@ -24,6 +24,7 @@ def selftest() -> int:
         red, green, blue = frames[0].to_ndarray(format="rgb24")[5, 5]
         if not (red < 80 and 80 < green < 130 and blue > 220):
             raise RuntimeError(f"wrong frame colour: {red}, {green}, {blue}")
+        av.CodecContext.create("opus", "r")
         app = QApplication(["CCnC"])  # checks that the Qt platform plugin is in place
         label = QLabel("CCnC")
         label.show()

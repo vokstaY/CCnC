@@ -96,6 +96,9 @@ class DemoClient(QObject):
         self._timer.start(1000 // FPS)
         QTimer.singleShot(0, lambda: self.connected.emit(self.name, self.audio.error is None))
 
+    def set_refresh_rate(self, hz: float):
+        pass  # FPS is enough for the example on any screen
+
     def stop(self):
         self._timer.stop()
         self.audio.stop()

@@ -11,12 +11,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "pc"))
 
+import numpy as np  # noqa: E402
 from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
 
 from ccnc import protocol as P  # noqa: E402
 from ccnc.discovery import discover  # noqa: E402
 from ccnc.i18n import tr  # noqa: E402
-from ccnc.stream import StreamClient, pc_key  # noqa: E402
+from ccnc.stream import Pacer, StreamClient, pc_key  # noqa: E402
 
 
 def run_client(seconds: float, on_frame=None, **fake_env) -> dict:
@@ -58,6 +59,30 @@ def test_last_frame_after_burst():
     img = last["img"]
     top = next(y for y in range(img.height()) if img.pixelColor(270, y).blue() > 150)
     assert abs(top - 89 * 8) <= 2, f"the picture froze: the stripe is at {top}, not at {89 * 8}"
+
+
+def test_pacer():
+    """Frames that arrive in bunches are shown evenly, and a 120 Hz screen gives every second frame."""
+    pacer, shown = Pacer(), []
+    for i in range(600):
+        pts = 5000 + i / 60
+        arrival = i // 3 * 3 / 60 + 2 / 60  # three at a time
+        pacer.arrived(arrival, pts)
+        shown.append(max(arrival, pacer.due(pts)))
+    steps = [b - a for a, b in zip(shown[60:], shown[61:])]
+    assert max(steps) < 0.019 and min(steps) > 0.014, (min(steps), max(steps))
+    assert pacer.delay < 0.05, pacer.delay
+
+    pacer = Pacer()
+    assert [pacer.wanted(1 + i / 120) for i in range(6)] == [True, False] * 3
+    assert all(pacer.wanted(2 + i / 90) for i in range(6))
+    pacer.refresh_rate = 120
+    assert all(pacer.wanted(3 + i / 120) for i in range(6))
+    steady = Pacer()
+    for i in range(300):
+        steady.arrived(i / 60, i / 60)
+        steady.due(i / 60)
+    assert steady.delay < 0.001, steady.delay
 
 
 def test_pc_key_is_stable():
@@ -103,7 +128,10 @@ def test_end_to_end():
 
         app = QCoreApplication.instance() or QCoreApplication([])
         client = StreamClient("127.0.0.1")
-        got = {"frames": 0, "name": None, "error": None}
+        got = {"frames": 0, "name": None, "error": None, "stats": ""}
+        sound = bytearray()
+        client.audio.feed = sound.extend
+        client.stats.connect(lambda text: got.update(stats=text))
         client.connected.connect(lambda name, audio: got.update(name=name))
         client.frame_ready.connect(lambda img: got.update(frames=got["frames"] + 1, size=(img.width(), img.height())))
         client.failed.connect(lambda msg: got.update(error=msg))
@@ -116,6 +144,10 @@ def test_end_to_end():
         assert got["name"] == "Test phone"
         assert got["frames"] > 30, got
         assert got["size"] == (540, 960)
+        assert "5.2 GHz, -55 dBm" in got["stats"], got["stats"]
+        pcm = np.frombuffer(bytes(sound), "<i2").reshape(-1, 2)[4800:52800]
+        assert len(pcm) == 48000 and (pcm[:, 0] == pcm[:, 1]).mean() > 0.9, pcm.shape
+        assert np.abs(np.fft.rfft(pcm[:, 0])).argmax() == 440 and 2000 < np.abs(pcm).max() < 4500
     finally:
         fake.kill()
         fake.wait()
@@ -125,6 +157,7 @@ if __name__ == "__main__":
     test_end_to_end()
     test_approval()
     test_last_frame_after_burst()
+    test_pacer()
     test_pc_key_is_stable()
     test_connection_is_encrypted()
     test_key_differs_for_every_phone()

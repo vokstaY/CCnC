@@ -57,12 +57,24 @@ def answer_system_question():
         time.sleep(1)
 
 
+def keep_waiting(views: list[dict]):
+    """A slow emulator may say that the launcher isn't responding, on top of our app: press Wait."""
+    title = next((v["text"] for v in views if v["id"] == "android:id/alertTitle"), "")
+    wait_button = [v for v in views if v["id"] == "android:id/aerr_wait"]
+    if wait_button:
+        assert "CCnC" not in title, title
+        print("system dialog:", title, flush=True)
+        press(wait_button[0])
+
+
 def tap(view_id: str, timeout: float = 60):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        if found := [v for v in screen() if v["id"] == f"{APP}:id/{view_id}"]:
+        views = screen()
+        if found := [v for v in views if v["id"] == f"{APP}:id/{view_id}"]:
             press(found[0])
             return
+        keep_waiting(views)
         time.sleep(1)
     raise AssertionError(f"{view_id} is not on the screen")
 
@@ -80,12 +92,21 @@ def wait(what: str, condition, timeout: float = 60, each=None):
 
 
 def connect() -> tuple[StreamClient, dict]:
-    got = {"asked": False, "name": None, "frames": 0, "error": None, "size": None}
+    got = {"asked": False, "name": None, "frames": 0, "error": None, "size": None, "sound": 0, "opus": 0}
     c = StreamClient("127.0.0.1", pc_name="CI computer")
     c.awaiting_approval.connect(lambda: got.update(asked=True))
     c.connected.connect(lambda name, audio: got.update(name=name))
     c.failed.connect(lambda msg: got.update(error=msg))
     c.frame_ready.connect(lambda img: got.update(frames=got["frames"] + 1, size=(img.width(), img.height())))
+    decode = c._opus.decode
+
+    def count(packet: bytes) -> bytes:
+        pcm = decode(packet)
+        got["opus"] += len(pcm)
+        return pcm
+
+    c._opus.decode = count
+    c.audio.feed = lambda pcm: got.update(sound=got["sound"] + len(pcm))
     c.start()
     return c, got
 
@@ -127,7 +148,12 @@ def main():
         tap("toggle")  # Allow
         wait("the picture arrives", lambda: got["frames"] >= 5 or got["error"], each=move_screen)
         assert got["error"] is None and got["name"], got
-        print(got, flush=True)
+        wait("sound and the phone's numbers arrive", lambda: (got["sound"] > 48000 and c.phone_stats) or got["error"])
+        assert got["error"] is None, got
+        # The Android 10 emulator has no Opus encoder: there we check that plain sound is sent instead.
+        if int(adb("shell", "getprop", "ro.build.version.sdk")) > 29:
+            assert got["opus"], got
+        print(got, c.phone_stats, flush=True)
     finally:
         c.stop()
 

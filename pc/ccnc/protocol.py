@@ -21,6 +21,8 @@ TYPE_VIDEO_KEYFRAME = 3
 TYPE_AUDIO_PCM = 4
 TYPE_VIDEO_SIZE = 5
 TYPE_END = 6  # the phone ended the cast: u8 reason
+TYPE_AUDIO_OPUS = 7
+TYPE_PHONE_STATS = 8  # see ClientSession.sendStats
 
 END_LOCKED = 1  # the phone was locked and Android stopped the cast
 
@@ -28,6 +30,7 @@ AUDIO_SAMPLE_RATE = 48000
 AUDIO_CHANNELS = 2
 
 PACKET_HEADER = struct.Struct(">BqI")  # type, ptsUs, len
+PHONE_STATS = struct.Struct(">6i")  # Wi-Fi MHz (0: no Wi-Fi), dBm, link Mbps, encoder fps, kbps, % waiting
 MAX_PACKET = 16 * 1024 * 1024
 
 
