@@ -4,7 +4,7 @@
 
 The first public release.
 
-- Shows an Android phone's screen on a Windows PC with sound, over Wi-Fi or a USB cable, up to 1080p at 60 fps.
+- Shows an Android phone's screen on a Windows PC with sound, over Wi-Fi or a USB cable: up to 1080p, and up to 120 fps if both the phone and the monitor can do it.
 - Receives Screen Mirroring from iPhone and iPad with nothing to install on them.
 - The phone asks before letting in a new computer and remembers the ones you allow.
 - The connection between an Android phone and the PC is encrypted.
