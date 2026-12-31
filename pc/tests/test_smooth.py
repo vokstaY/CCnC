@@ -25,7 +25,8 @@ import numpy as np  # noqa: E402
 
 from ccnc import protocol as P  # noqa: E402
 
-W, H, FPS, SECONDS, PORT = 872, 1920, 120, 6, 27199
+W, H, SECONDS, PORT = 872, 1920, 6, 27199
+FPS = int(os.environ.get("CCNC_PHONE_FPS", 120))
 BITS, CELL = 12, 64  # the frame number is drawn as black and white cells at the top
 
 
@@ -38,7 +39,7 @@ def clip() -> list[tuple[bool, bytes]]:
     page = rnd.integers(0, 255, (H // 4, W // 8, 3), np.uint8).repeat(8, 0).repeat(8, 1)
     packets = []
     for i in range(FPS * SECONDS):
-        y = i * 7 % H
+        y = i * 840 // FPS % H
         img = page[y:y + H].copy()
         for bit in range(BITS):
             img[:CELL, bit * CELL:(bit + 1) * CELL] = 255 * (i >> bit & 1)
@@ -95,6 +96,9 @@ def test_smooth():
     client.stats.connect(lambda text: print("  ", text))
     client.disconnected.connect(app.quit)
     QTimer.singleShot((SECONDS + 6) * 1000, app.quit)
+    rate = float(os.environ.get("CCNC_REFRESH_RATE", 60))
+    if hasattr(client, "set_refresh_rate"):
+        client.set_refresh_rate(rate)
     client.start()
     app.exec()
     client.stop()
@@ -107,18 +111,20 @@ def test_smooth():
     steps = sorted((painted[b] - painted[a]) * 1000 for a, b in zip(numbers, numbers[1:]))
     print(f"{fps:.0f} fps, step median {steps[len(steps) // 2]:.0f} ms, 95% under {steps[len(steps) * 95 // 100]:.0f} ms; "
           f"unevenness mean {statistics.mean(errors):.1f} ms, 95% under {errors[len(errors) * 95 // 100]:.1f} ms", flush=True)
-    return fps, statistics.mean(errors)
+    return fps / min(rate, FPS), statistics.mean(errors)
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["phone"]:
         phone()
     else:
+        if x := os.environ.get("CCNC_SWITCH"):
+            sys.setswitchinterval(float(x))
         t = time.perf_counter()
         for _ in range(40):
             threading.Event().wait(0.005)
         print(f"Event.wait(5 ms) takes {(time.perf_counter() - t) / 40 * 1000:.1f} ms")
-        fps, unevenness = test_smooth()
+        share, unevenness = test_smooth()
         if not os.environ.get("CCNC_MEASURE_ONLY"):
-            assert fps > 50 and unevenness < 4
+            assert share > 0.85 and unevenness < 4
             print("OK")

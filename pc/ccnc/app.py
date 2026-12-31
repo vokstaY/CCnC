@@ -662,7 +662,7 @@ class MainWindow(QMainWindow):
         c.audio.volume = self.volume.value() / 100
         c.awaiting_approval.connect(lambda: self.video.clear(tr("tap_allow")))
         c.connected.connect(self._on_connected)
-        c.frame_ready.connect(self._on_frame)
+        c.frame_ready.connect(self._on_android_frame)
         c.stats.connect(self._on_stats)
         c.failed.connect(self._on_failed)
         c.disconnected.connect(self._on_disconnected)
@@ -689,6 +689,10 @@ class MainWindow(QMainWindow):
         self.video.clear(tr("client_connected", name=name) + ". " + tr("waiting_picture"))
         reason = self.client.audio.error if self.client else None
         self._set_sound_available(has_audio, reason or "")
+
+    def _on_android_frame(self, img: QImage):
+        self.client.set_refresh_rate(self.screen().refreshRate())  # the window may move to another screen
+        self._on_frame(img)
 
     def _on_frame(self, img: QImage):
         self.video.set_image(img)

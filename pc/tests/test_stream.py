@@ -76,6 +76,8 @@ def test_pacer():
     pacer = Pacer()
     assert [pacer.wanted(1 + i / 120) for i in range(6)] == [True, False] * 3
     assert all(pacer.wanted(2 + i / 90) for i in range(6))
+    pacer.refresh_rate = 120
+    assert all(pacer.wanted(3 + i / 120) for i in range(6))
     steady = Pacer()
     for i in range(300):
         steady.arrived(i / 60, i / 60)

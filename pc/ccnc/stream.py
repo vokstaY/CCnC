@@ -149,10 +149,10 @@ class Pacer:
 
     MAX_DELAY = 0.1    # s
     WINDOW = 4.0       # how long we remember the trips, s
-    MIN_STEP = 0.010   # show every second frame of a 120 Hz screen, but each one at 90 Hz, s
 
     def __init__(self):
         self.delay = 0.0
+        self.refresh_rate = 60.0           # of the PC's screen
         self._trips = collections.deque()  # (arrival, arrival - capture)
         self._lock = threading.Lock()      # the network and decoding threads both use the trips
         self._last = None                  # capture time of the last frame passed for display
@@ -176,9 +176,16 @@ class Pacer:
         self.delay = min(self.MAX_DELAY, max(late, self.delay - 0.0003))  # up at once, down slowly
         return pts + trips[0] + self.delay
 
+    @property
+    def late(self) -> float:
+        return 1 / self.refresh_rate
+
     def wanted(self, pts: float) -> bool:
-        """False if this frame is too close to the previous one."""
-        if self._last is not None and 0 <= pts - self._last < self.MIN_STEP:
+        """False if the PC's screen cannot show this frame because it is too close to the previous one.
+
+        A 60 Hz screen gets every second frame of a 120 Hz phone, a 120 Hz screen gets them all.
+        """
+        if self._last is not None and 0 <= pts - self._last < 0.6 / self.refresh_rate:
             return False
         self._last = pts
         return True
@@ -220,6 +227,10 @@ class StreamClient(QObject):
         self._threads = [t, d, s]
         for thread in self._threads:
             thread.start()
+
+    def set_refresh_rate(self, hz: float):
+        """Of the screen that shows the picture."""
+        self._pacer.refresh_rate = max(hz, 30.0)
 
     def stop(self):
         self._stop.set()
@@ -370,7 +381,8 @@ class StreamClient(QObject):
             # Not Event.wait(): on Windows it oversleeps by up to 16 ms, a whole frame.
             time.sleep(max(0.0, due - time.monotonic()))
             with self._ready_changed:
-                while self._ready and self._ready[0][2] <= time.monotonic():  # late: the newest due frame wins
+                # Late by a whole refresh of the screen: the newest due frame wins.
+                while self._ready and self._ready[0][2] <= time.monotonic() - self._pacer.late:
                     frame, pts, due = self._ready.popleft()
                 if not self._pacer.wanted(pts):
                     # Too close to the previous frame. It is still shown if the screen has stopped and no newer one comes.
