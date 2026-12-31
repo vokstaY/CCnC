@@ -173,6 +173,8 @@ class Pacer:
             trips = sorted(t for _, t in self._trips)
         if not trips:
             return 0.0
+        # A hiccup longer than MAX_DELAY cannot be hidden, so it does not count: it must not slow down what follows.
+        trips = [t for t in trips if t - trips[0] <= self.MAX_DELAY]
         late = trips[int(len(trips) * 0.97)] - trips[0]
         self.delay = min(self.MAX_DELAY, max(late, self.delay - 0.0003))  # up at once, down slowly
         return pts + trips[0] + self.delay

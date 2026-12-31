@@ -83,6 +83,10 @@ def test_pacer():
         steady.arrived(i / 60, i / 60)
         steady.due(i / 60)
     assert steady.delay < 0.001, steady.delay
+    for i in range(300, 600):  # nothing arrives for 0.4 s: too long to hide, so no extra delay afterwards
+        steady.arrived(5.4 if 300 <= i < 324 else i / 60, i / 60)
+        steady.due(i / 60)
+        assert steady.delay < 0.001, (i, steady.delay)
 
 
 def test_pc_key_is_stable():
