@@ -161,13 +161,15 @@ class ClientSession private constructor(
         private const val MAX_LIMIT_KBPS = 1_000_000
         private const val HELLO_TIMEOUT_MS = 5000
         private const val SEND_BUFFER_BYTES = 64 * 1024
-        private const val DSCP_AF41 = 34  // RFC 8325: multimedia conferencing
+        private const val DSCP_CS6 = 48  // Wi-Fi puts it into the voice queue (WMM access category AC_VO)
 
         /** Encrypts a new connection. Throws if the other side does not speak TLS. */
         fun open(raw: Socket, tls: SSLContext, unknownName: String, onClosed: (ClientSession) -> Unit): ClientSession {
             raw.tcpNoDelay = true
-            // Ask Wi-Fi to treat this as video (WMM access category AC_VI), ahead of ordinary downloads.
-            try { raw.trafficClass = DSCP_AF41 shl 2 } catch (_: IOException) {}
+            // When a Wi-Fi packet is missing, the receiver holds back everything that follows it in the same
+            // queue, hoping that it still comes: about 0.1 s in the ordinary and video queues, much less in the
+            // voice one. Measured on a 2.4 GHz router: 1.3 to 1.5 such pauses a second in the first two, 0.2 here.
+            try { raw.trafficClass = DSCP_CS6 shl 2 } catch (_: IOException) {}
             // About 0.1 s of video. A bigger queue only adds delay and hides a slow network from BitrateControl.
             raw.sendBufferSize = SEND_BUFFER_BYTES
             raw.soTimeout = HELLO_TIMEOUT_MS
