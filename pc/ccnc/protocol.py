@@ -25,6 +25,7 @@ TYPE_AUDIO_OPUS = 7
 TYPE_PHONE_STATS = 8  # see ClientSession.sendStats
 
 PC_BITRATE_LIMIT = 1  # PC -> phone: kbps, 0 = no limit
+PC_SCREEN_RATE = 2  # PC -> phone: refresh rate of the PC's screen, Hz
 
 END_LOCKED = 1  # the phone was locked and Android stopped the cast
 
@@ -80,9 +81,9 @@ def build_hello(name: str, peer_key: bytes) -> bytes:
     return MAGIC + struct.pack(">BH", VERSION, len(raw)) + raw + peer_key
 
 
-def build_bitrate_limit(kbps: int) -> bytes:
-    """All messages to the phone have the same form: u8 type, i32 value. Phones skip types they do not know."""
-    return struct.pack(">Bi", PC_BITRATE_LIMIT, kbps)
+def build_message(kind: int, value: int) -> bytes:
+    """A message to the phone, kind is PC_*. Phones skip the kinds they do not know."""
+    return struct.pack(">Bi", kind, value)
 
 
 def read_hello(sock: socket.socket, start: bytes = b"") -> tuple[str, int]:

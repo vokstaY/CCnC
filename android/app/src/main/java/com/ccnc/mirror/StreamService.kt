@@ -76,16 +76,19 @@ class StreamService : Service() {
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY) return
             // Screen rotation: restart the encoder with the new size.
-            val size = captureSize()
-            if (size != currentSize && session != null) {
-                try {
-                    encoder?.start(size.first, size.second)
-                    currentSize = size
-                } catch (e: Exception) {
-                    Log.w(TAG, "encoder restart failed", e)
-                    session?.close()
-                }
-            }
+            if (captureSize() != currentSize) restartEncoder()
+        }
+    }
+
+    private fun restartEncoder() {
+        if (session == null) return
+        val size = captureSize()
+        try {
+            encoder?.start(size.first, size.second)
+            currentSize = size
+        } catch (e: Exception) {
+            Log.w(TAG, "encoder restart failed", e)
+            session?.close()
         }
     }
 
@@ -241,7 +244,7 @@ class StreamService : Service() {
             s.close()
             return
         }
-        s.watch()
+        s.watch(onScreenRate = { control.post { if (session === s && encoder?.outdated == true) restartEncoder() } })
         val key = s.peerKey
         if (key in allowedPeers(this)) {
             startSession(s)
@@ -289,6 +292,7 @@ class StreamService : Service() {
             sink = { type, pts, data, len -> s.send(type, pts, data, len) },
             onSize = { w, h -> s.sendSize(w, h) },
             bitRateLimit = { s.bitRateLimit },
+            pcRate = { s.screenRate },
         )
         try {
             enc.start(size.first, size.second)

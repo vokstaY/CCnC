@@ -284,6 +284,9 @@ class StreamClient(QObject):
         """Of the screen that shows the picture."""
         self._pacer.refresh_rate = max(hz, 30.0)
 
+    def _screen_rate(self) -> int:
+        return round(self._pacer.refresh_rate)
+
     def stop(self):
         self._stop.set()
         sock = self._sock
@@ -311,7 +314,8 @@ class StreamClient(QObject):
             except (ssl.SSLError, ConnectionError):  # versions before 1.0.0 do not speak TLS
                 raise P.ProtocolError(tr("err_version"))
             key = P.peer_key(pc_key(), sock.getpeercert(binary_form=True))
-            sock.sendall(P.build_hello(self.pc_name, key))
+            screen_rate = self._screen_rate()
+            sock.sendall(P.build_hello(self.pc_name, key) + P.build_message(P.PC_SCREEN_RATE, screen_rate))
             sock.settimeout(1)
             try:
                 start = b""
@@ -355,7 +359,10 @@ class StreamClient(QObject):
                     last_limit = now
                     old, limit = limit, self._meter.bitrate() // 1000
                     if limit != old:
-                        sock.sendall(P.build_bitrate_limit(limit))
+                        sock.sendall(P.build_message(P.PC_BITRATE_LIMIT, limit))
+                    old, screen_rate = screen_rate, self._screen_rate()
+                    if screen_rate != old:
+                        sock.sendall(P.build_message(P.PC_SCREEN_RATE, screen_rate))
                 if now - last_stats >= 1.0:
                     dt = now - last_stats
                     fps = self._frames / dt

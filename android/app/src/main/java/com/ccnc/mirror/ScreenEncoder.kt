@@ -23,6 +23,8 @@ class ScreenEncoder(
     private val onSize: (width: Int, height: Int) -> Unit,
     /** What the network can carry according to the PC, bit/s; 0 = no limit. */
     private val bitRateLimit: () -> Int,
+    /** Refresh rate of the PC's screen, Hz; 0 = unknown. */
+    private val pcRate: () -> Int,
 ) {
     private val rate = BitrateControl(maxBitRate)
     private var codec: MediaCodec? = null
@@ -36,12 +38,18 @@ class ScreenEncoder(
     val bitRate: Int get() = rate.bitRate
     val busyPercent: Int get() = rate.busyPercent
 
+    private var frameLimit = 0
+
+    /** The PC's screen has changed and needs another frame rate: start again. */
+    val outdated: Boolean get() = frameLimit != findFrameLimit()
+
     @Volatile
     private var running = false
 
     @Synchronized
     fun start(width: Int, height: Int) {
         stopInternal()
+        frameLimit = findFrameLimit()
         val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         try {
             c.configure(buildFormat(c, width, height), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -93,18 +101,28 @@ class ScreenEncoder(
         surface = null
     }
 
+    /**
+     * Frames per second that the PC can show, if that is every second, third… frame of this phone; otherwise 0.
+     * The other frames would only take bits away from the ones people see.
+     */
+    private fun findFrameLimit(): Int {
+        val pc = pcRate()
+        return if (pc in 30 until refreshRate && refreshRate % pc == 0) pc else 0
+    }
+
     private fun buildFormat(c: MediaCodec, width: Int, height: Int): MediaFormat {
         val f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         f.setInteger(MediaFormat.KEY_BIT_RATE, rate.bitRate)
-        // Encode every frame of a 90 or 120 Hz screen if the encoder can. Android's own limiter keeps frames
-        // on a fixed 60 fps grid, so their spacing alternates (11 and 22 ms at 90 Hz) and motion stutters.
-        // The PC picks evenly spaced frames itself. The total bitrate stays the same.
+        // Encode every frame of a 90 or 120 Hz screen if the encoder can and the PC has a use for them.
+        // Android's own limiter keeps frames on a fixed grid. A 60 fps grid is fine at 120 Hz, but at 90 Hz
+        // the spacing alternates (11 and 22 ms) and motion stutters, so there the PC picks the frames itself.
         val abilities = c.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
         val fast = refreshRate > 60 &&
             abilities.videoCapabilities?.areSizeAndRateSupported(width, height, refreshRate.toDouble()) == true
-        f.setInteger(MediaFormat.KEY_FRAME_RATE, if (fast) refreshRate else 60)
-        if (!fast) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 60f)
+        val limit = if (frameLimit > 0) frameLimit else if (fast) 0 else 60
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, if (limit > 0) limit else refreshRate)
+        if (limit > 0) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, limit.toFloat())
         // Otherwise the encoder sends up to twice the bitrate we ask for when the whole screen moves.
         val constant = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
         if (abilities.encoderCapabilities?.isBitrateModeSupported(constant) == true) {

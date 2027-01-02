@@ -56,7 +56,9 @@ def phone():
     print("ready", flush=True)
     conn, _ = server.accept()
     conn = tls.wrap_socket(conn, server_side=True)
-    conn.recv(1000)
+    hello = conn.recv(1000)
+    rate = round(float(os.environ.get("CCNC_REFRESH_RATE", 60)))
+    assert hello.endswith(struct.pack(">Bi", P.PC_SCREEN_RATE, rate)), "the PC must tell the refresh rate of its screen"
     conn.sendall(P.MAGIC + struct.pack(">BH", P.VERSION, 1) + b"x" + b"\0")
     rnd, start = random.Random(1), time.perf_counter() + 0.3
     for i, (key, data) in enumerate(packets):

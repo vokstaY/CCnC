@@ -118,15 +118,26 @@ class ClientSession private constructor(
     var bitRateLimit = 0
         private set
 
-    /** Reads the PC's messages until it closes the connection. */
-    fun watch() {
+    /** Refresh rate of the PC's screen in Hz, 0 until the PC has told it. */
+    @Volatile
+    var screenRate = 0
+        private set
+
+    /** Reads the PC's messages until it closes the connection. [onScreenRate]: [screenRate] has changed. */
+    fun watch(onScreenRate: () -> Unit) {
         Thread({
             try {
                 while (true) {
                     val type = input.read()
                     if (type < 0) break
                     val value = input.readInt()
-                    if (type == Protocol.PC_BITRATE_LIMIT) bitRateLimit = value.coerceIn(0, MAX_LIMIT_KBPS) * 1000
+                    when (type) {
+                        Protocol.PC_BITRATE_LIMIT -> bitRateLimit = value.coerceIn(0, MAX_LIMIT_KBPS) * 1000
+                        Protocol.PC_SCREEN_RATE -> {
+                            screenRate = value
+                            onScreenRate()
+                        }
+                    }
                 }
             } catch (_: Exception) {
             }

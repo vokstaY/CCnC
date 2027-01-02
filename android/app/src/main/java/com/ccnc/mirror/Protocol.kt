@@ -34,6 +34,7 @@ object Protocol {
     const val TYPE_PHONE_STATS = 8    // see [ClientSession.sendStats]
 
     const val PC_BITRATE_LIMIT = 1    // from the PC: the most the network can carry, kbps; 0 = no limit
+    const val PC_SCREEN_RATE = 2      // from the PC: refresh rate of its screen, Hz
 
     const val END_LOCKED = 1          // the phone was locked and Android stopped the cast
 
