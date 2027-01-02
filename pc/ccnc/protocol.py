@@ -23,7 +23,6 @@ TYPE_VIDEO_SIZE = 5
 TYPE_END = 6  # the phone ended the cast: u8 reason
 TYPE_AUDIO_OPUS = 7
 TYPE_PHONE_STATS = 8  # see ClientSession.sendStats
-TYPE_TEST = 99  # test builds only, see recorder.py
 
 PC_BITRATE_LIMIT = 1  # PC -> phone: kbps, 0 = no limit
 PC_SCREEN_RATE = 2  # PC -> phone: refresh rate of the PC's screen, Hz
