@@ -16,6 +16,7 @@ from PySide6.QtGui import QImage
 
 from . import protocol as P
 from .i18n import tr
+from .recorder import Recorder
 
 try:
     import sounddevice as sd
@@ -275,6 +276,7 @@ class StreamClient(QObject):
         self._ready = collections.deque()  # decoded frames: (frame, capture time, when to show it)
         self._ready_changed = threading.Condition()
         self._opus = OpusDecoder()
+        self._rec = None  # test builds only
         self.phone_stats = None  # latest numbers from the phone, see P.PHONE_STATS
         self.end_reason = 0  # why the phone ended the cast (P.END_*), 0 if it did not say
 
@@ -337,6 +339,7 @@ class StreamClient(QObject):
     def _receive(self, number: int, *packet):
         """Takes a packet from either lane and handles every packet once, in order."""
         with self._merge:
+            self._rec.add("Q", time.perf_counter(), threading.current_thread().name, number, len(packet[-1]))
             if number < self._next:
                 return
             self._received += len(packet[-1])
@@ -352,12 +355,14 @@ class StreamClient(QObject):
             self.audio.feed(self._opus.decode(payload))
         elif ptype == P.TYPE_PHONE_STATS and len(payload) >= P.PHONE_STATS.size:
             self.phone_stats = P.PHONE_STATS.unpack_from(payload)
+            self._rec.add("N", time.perf_counter(), *self.phone_stats)
         elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
             pts /= 1e6
             if ptype != P.TYPE_VIDEO_CONFIG:
                 now = time.perf_counter()
                 self._pacer.arrived(now, pts)
                 self._meter.arrived(now, pts, len(payload))
+                self._rec.add("K" if ptype == P.TYPE_VIDEO_KEYFRAME else "F", now, pts, len(payload))
             self._video_q.put((ptype, payload, pts))
         elif ptype == P.TYPE_END and payload:
             self.end_reason = payload[0]
@@ -388,6 +393,7 @@ class StreamClient(QObject):
             if has_audio:
                 self.audio.start()
             self.connected.emit(name, has_audio and self.audio.error is None)
+            self._rec = Recorder()
 
             last_stats = last_limit = time.perf_counter()
             limit = 0
@@ -405,6 +411,7 @@ class StreamClient(QObject):
                         lane.start()
                     if limit != old:
                         sock.sendall(P.build_message(P.PC_BITRATE_LIMIT, limit))
+                        self._rec.add("L", now, limit)
                     old, screen_rate = screen_rate, self._screen_rate()
                     if screen_rate != old:
                         sock.sendall(P.build_message(P.PC_SCREEN_RATE, screen_rate))
@@ -414,7 +421,7 @@ class StreamClient(QObject):
                     self._frames = 0
                     self.stats.emit(tr("stats", fps=fps, mbps=self._received * 8 / dt / 1e6)
                                     + tr("stats_delay", ms=self._pacer.delay * 1000)
-                                    + self._phone_text())
+                                    + self._phone_text() + (" · 2 lanes" if lane else "") + " · REC")
                     self._received = 0
                     last_stats = now
         except Exception as e:
@@ -425,6 +432,8 @@ class StreamClient(QObject):
                     msg = tr("err_no_answer")
                 self.failed.emit(msg)
         finally:
+            if self._rec is not None:
+                self._rec.stop()
             self._video_q.put(None)
             if not self._stop.is_set():
                 self.disconnected.emit()
@@ -504,6 +513,8 @@ class StreamClient(QObject):
             if img is not None:
                 self._frames += 1
                 self.frame_ready.emit(img)
+                if self._rec is not None:
+                    self._rec.add("S", time.perf_counter(), pts, self._pacer.delay * 1000)
 
     def _skip_to_keyframe(self, backlog: collections.deque):
         """Even decoding cannot keep up: jump to the latest keyframe if it has already arrived."""
