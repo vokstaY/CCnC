@@ -666,6 +666,7 @@ class MainWindow(QMainWindow):
         c.stats.connect(self._on_stats)
         c.failed.connect(self._on_failed)
         c.disconnected.connect(self._on_disconnected)
+        c.set_refresh_rate(self.screen().refreshRate())
         self.client = c
         c.start()
 

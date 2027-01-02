@@ -7,6 +7,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -162,6 +163,27 @@ def main():
     try:
         wait("an allowed computer connects without a question", lambda: got["frames"] >= 1 or got["error"], each=move_screen)
         assert got["error"] is None and got["name"], got
+
+        # Pretend that the network pauses: the PC opens a second lane, and the phone sends everything there too.
+        by_lane, read, bitrate = {}, P.read_packet, c._meter.bitrate
+
+        def read_packet(sock):
+            packet = read(sock)
+            by_lane.setdefault(threading.current_thread().name, []).append(packet[0])
+            return packet
+
+        def pausing():
+            result = bitrate()
+            c._meter.pauses = 2
+            return result
+
+        P.read_packet, c._meter.bitrate = read_packet, pausing
+        wait("the second lane brings the same packets",
+             lambda: len(set(by_lane.get("ccnc-net", [])) & set(by_lane.get("ccnc-lane", []))) > 100 or got["error"],
+             each=move_screen)
+        frames = got["frames"]
+        wait("the picture goes on", lambda: got["frames"] > frames + 5 or got["error"], each=move_screen)
+        assert got["error"] is None, got
     finally:
         c.stop()
     print("OK")

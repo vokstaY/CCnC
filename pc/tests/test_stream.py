@@ -1,6 +1,7 @@
 """End-to-end test of the PC client against a simulated phone (tools/fake_phone.py)."""
 import os
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -9,15 +10,15 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "pc"))
+sys.path[:0] = [str(ROOT / "pc"), str(ROOT / "tools")]
 
 import numpy as np  # noqa: E402
-from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
+from PySide6.QtCore import QCoreApplication, Qt, QTimer  # noqa: E402
 
 from ccnc import protocol as P  # noqa: E402
 from ccnc.discovery import discover  # noqa: E402
 from ccnc.i18n import tr  # noqa: E402
-from ccnc.stream import Pacer, StreamClient, pc_key  # noqa: E402
+from ccnc.stream import NetworkMeter, Pacer, StreamClient, pc_key  # noqa: E402
 
 
 def run_client(seconds: float, on_frame=None, **fake_env) -> dict:
@@ -83,6 +84,73 @@ def test_pacer():
         steady.arrived(i / 60, i / 60)
         steady.due(i / 60)
     assert steady.delay < 0.001, steady.delay
+    for i in range(300, 600):  # nothing arrives for 0.4 s: too long to hide, so hardly any delay afterwards
+        steady.arrived(5.4 if 300 <= i < 324 else i / 60, i / 60)
+        steady.due(i / 60)
+        assert steady.delay < 0.04, (i, steady.delay)
+
+
+def test_network_meter():
+    """No limit on a good network; when it pauses twice a second, the picture may take a third of its speed."""
+    def measure(speed: float, pauses: list[float]) -> int:
+        meter, free = NetworkMeter(), 0.0
+        for i in range(600):
+            pts, size = i / 60, 5_000_000 / 8 / 60
+            free = max(free, pts)
+            for start in pauses:
+                if start <= free < start + 0.11:
+                    free = start + 0.11
+            free += size * 8 / speed
+            meter.arrived(free, 7000 + pts, int(size))
+        return meter.bitrate()
+
+    assert measure(100e6, []) == 0
+    assert measure(100e6, [7.0]) == 0
+    limit = measure(10e6, [i / 2 for i in range(20)])
+    assert 2_500_000 < limit < 4_500_000, limit
+
+
+def test_second_lane(refuse: bool = False):
+    """Each connection stands still for 0.11 s twice a second. With two of them the picture never stops."""
+    from fake_phone import tls_context
+
+    frames, tls = 300, tls_context()
+    srv = socket.create_server(("127.0.0.1", 0))
+    start = time.perf_counter() + 0.5
+
+    def phone(lane: int):
+        conn = tls.wrap_socket(srv.accept()[0], server_side=True)
+        hello = conn.recv(1000)
+        assert hello[7 + 2 + P.PEER_KEY_BYTES] == lane, hello
+        if lane == 0:
+            threading.Thread(target=phone, args=(1,), daemon=True).start()
+            conn.sendall(P.MAGIC + struct.pack(">BH", P.VERSION, 1) + b"x" + b"\0")
+        elif refuse:
+            conn.close()
+            return
+        first = max(0, int((time.perf_counter() - start) * 60))  # the second lane joins in the middle
+        for i in range(first, frames):
+            due = start + i / 60
+            phase = (due + lane * 0.25) % 0.5
+            time.sleep(max(0.0, due + max(0.0, 0.11 - phase) - time.perf_counter()))
+            conn.sendall(P.PACKET_HEADER.pack(i, P.TYPE_VIDEO_FRAME, int(due * 1e6), 3000) + bytes(3000))
+        time.sleep(0.5)
+        conn.close()
+
+    threading.Thread(target=phone, args=(0,), daemon=True).start()
+    client = StreamClient("127.0.0.1", srv.getsockname()[1], pc_name="pc")
+    seen, arrived = [], client._meter.arrived
+    client._meter.arrived = lambda now, pts, size: (seen.append((now, round((pts - start) * 60))), arrived(now, pts, size))
+    done = threading.Event()
+    client.disconnected.connect(done.set, Qt.ConnectionType.DirectConnection)
+    client.start()
+    done.wait(10)
+    client.stop()
+    srv.close()
+    numbers = [i for _, i in seen]
+    assert numbers == list(range(frames)), ("every frame once and in order", len(numbers), numbers[:3], numbers[-3:])
+    pauses = [b - a for (a, _), (b, i) in zip(seen, seen[1:]) if b - a > 0.07 and i > 150]
+    assert len(pauses) >= 3 if refuse else not pauses, pauses
 
 
 def test_pc_key_is_stable():
@@ -158,6 +226,9 @@ if __name__ == "__main__":
     test_approval()
     test_last_frame_after_burst()
     test_pacer()
+    test_network_meter()
+    test_second_lane()
+    test_second_lane(refuse=True)
     test_pc_key_is_stable()
     test_connection_is_encrypted()
     test_key_differs_for_every_phone()

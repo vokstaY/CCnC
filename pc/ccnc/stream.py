@@ -1,9 +1,11 @@
 """Connects to the phone, decodes H.264 and plays sound."""
 import collections
+import itertools
 import queue
 import secrets
 import socket
 import ssl
+import statistics
 import threading
 import time
 
@@ -14,6 +16,7 @@ from PySide6.QtGui import QImage
 
 from . import protocol as P
 from .i18n import tr
+from .recorder import Recorder
 
 try:
     import sounddevice as sd
@@ -148,7 +151,7 @@ class Pacer:
     Times come from perf_counter(): on Windows monotonic() moves in steps of 16 ms, a whole frame.
     """
 
-    MAX_DELAY = 0.1    # s
+    MAX_DELAY = 0.13   # s; a phone that looks for other Wi-Fi networks is silent for 0.1 to 0.125 s
     WINDOW = 4.0       # how long we remember the trips, s
 
     def __init__(self):
@@ -173,8 +176,10 @@ class Pacer:
             trips = sorted(t for _, t in self._trips)
         if not trips:
             return 0.0
+        # A hiccup longer than MAX_DELAY cannot be hidden, so it does not count: it must not slow down what follows.
+        trips = [t for t in trips if t - trips[0] <= self.MAX_DELAY]
         late = trips[int(len(trips) * 0.97)] - trips[0]
-        self.delay = min(self.MAX_DELAY, max(late, self.delay - 0.0003))  # up at once, down slowly
+        self.delay = min(self.MAX_DELAY, max(late, self.delay - 0.001))  # up at once, down slowly
         return pts + trips[0] + self.delay
 
     @property
@@ -190,6 +195,55 @@ class Pacer:
             return False
         self._last = pts
         return True
+
+
+class NetworkMeter:
+    """Finds the bitrate at which the picture recovers quickly from the network's pauses.
+
+    The phone does not notice that frames come late: its socket buffer hides pauses of 0.1 s. Here we see
+    them. How fast late frames catch up is what the network can really carry, and the more often it
+    pauses, the more of that has to stay free.
+    """
+
+    WINDOW = 6.0       # s
+    LATE = 0.03        # s later than the fastest frame: the network is catching up
+    PAUSE = 0.05       # s without a frame, and the next one is late
+    CATCH_UP = 0.06    # s to deliver everything that a pause has held back
+
+    def __init__(self):
+        self._frames = collections.deque()  # (arrival, arrival - capture, bytes)
+        self.pauses = 0  # seen in the last WINDOW; bitrate() counts them
+
+    def arrived(self, now: float, pts: float, size: int):
+        trip = now - pts
+        if self._frames and abs(trip - self._frames[-1][1]) > 5:  # another clock: the phone restarted its video
+            self._frames.clear()
+        self._frames.append((now, trip, size))
+        while now - self._frames[0][0] > self.WINDOW:
+            self._frames.popleft()
+
+    def bitrate(self) -> int:
+        """Bits per second, or 0 if the network keeps up and needs no limit."""
+        self.pauses = 0
+        if not self._frames:
+            return 0
+        late = min(trip for _, trip, _ in self._frames) + self.LATE
+        pauses, received, seconds = [], 0, 0.0
+        for (before, trip_before, _), (now, trip, size) in itertools.pairwise(self._frames):
+            if trip < late:
+                continue
+            if now - before > self.PAUSE:
+                pauses.append(now - before)
+            elif trip_before >= late:
+                received += size
+                seconds += now - before
+        self.pauses = len(pauses)
+        if seconds < 0.3:
+            return 0
+        speed = received * 8 / seconds
+        if len(pauses) < 2:  # a single hiccup says nothing about the next seconds
+            return int(speed * 0.8)
+        return int(speed * self.CATCH_UP / (self.CATCH_UP + statistics.median(pauses)))
 
 
 class StreamClient(QObject):
@@ -208,15 +262,21 @@ class StreamClient(QObject):
         self.port = port
         self.pc_name = pc_name or socket.gethostname()
         self.audio = AudioPlayer()
-        self._sock = None
+        self._socks = []   # the connection, and the second lane if the network needs it
+        self._merge = threading.Lock()  # both lanes bring the same packets; guards the three fields below
+        self._early = {}   # packets that came before an earlier one: number -> packet
+        self._next = 0     # number of the next packet to handle
+        self._received = 0  # bytes since the last statistics
         self._stop = threading.Event()
         self._video_q: "queue.Queue[tuple[int, bytes, float] | None]" = queue.Queue()
         self._threads: list[threading.Thread] = []
         self._frames = 0
         self._pacer = Pacer()
+        self._meter = NetworkMeter()
         self._ready = collections.deque()  # decoded frames: (frame, capture time, when to show it)
         self._ready_changed = threading.Condition()
         self._opus = OpusDecoder()
+        self._rec = None  # test builds only
         self.phone_stats = None  # latest numbers from the phone, see P.PHONE_STATS
         self.end_reason = 0  # why the phone ended the cast (P.END_*), 0 if it did not say
 
@@ -233,10 +293,12 @@ class StreamClient(QObject):
         """Of the screen that shows the picture."""
         self._pacer.refresh_rate = max(hz, 30.0)
 
+    def _screen_rate(self) -> int:
+        return round(self._pacer.refresh_rate)
+
     def stop(self):
         self._stop.set()
-        sock = self._sock
-        if sock is not None:
+        for sock in list(self._socks):
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
@@ -248,19 +310,73 @@ class StreamClient(QObject):
         self.audio.stop()
 
     # --- network ---
+    def _dial(self) -> ssl.SSLSocket:
+        sock = socket.create_connection((self.host, self.port), timeout=5)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        sock = P.tls_wrap(sock)
+        self._socks.append(sock)
+        if self._stop.is_set():  # stop() may have missed this one
+            sock.close()
+        sock.settimeout(HANDSHAKE_TIMEOUT)
+        sock.do_handshake()
+        return sock
+
+    def _second_lane(self, cert: bytes, key: bytes):
+        """The same cast over one more connection. When a Wi-Fi packet is missing, everything after it in the
+        same connection waits for about 0.1 s, and meanwhile the other connection brings the picture."""
+        try:
+            with self._dial() as sock:  # if we ever leave it, the phone ends the cast, and the first lane reports that
+                if sock.getpeercert(binary_form=True) != cert:
+                    return
+                sock.sendall(P.build_hello(self.pc_name, key, lane=1))
+                sock.settimeout(None)
+                while not self._stop.is_set():
+                    self._receive(*P.read_packet(sock))
+        except (OSError, P.ProtocolError):
+            pass  # the phone may refuse it: then there is only one lane
+
+    def _receive(self, number: int, *packet):
+        """Takes a packet from either lane and handles every packet once, in order."""
+        with self._merge:
+            self._rec.add("Q", time.perf_counter(), threading.current_thread().name, number, len(packet[-1]))
+            if number < self._next:
+                return
+            self._received += len(packet[-1])
+            self._early[number] = packet
+            while self._next in self._early:
+                self._handle(*self._early.pop(self._next))
+                self._next += 1
+
+    def _handle(self, ptype: int, pts: int, payload: bytes):
+        if ptype == P.TYPE_AUDIO_PCM:
+            self.audio.feed(payload)
+        elif ptype == P.TYPE_AUDIO_OPUS:
+            self.audio.feed(self._opus.decode(payload))
+        elif ptype == P.TYPE_PHONE_STATS and len(payload) >= P.PHONE_STATS.size:
+            self.phone_stats = P.PHONE_STATS.unpack_from(payload)
+            self._rec.add("N", time.perf_counter(), *self.phone_stats)
+        elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
+            pts /= 1e6
+            if ptype != P.TYPE_VIDEO_CONFIG:
+                now = time.perf_counter()
+                self._pacer.arrived(now, pts)
+                self._meter.arrived(now, pts, len(payload))
+                self._rec.add("K" if ptype == P.TYPE_VIDEO_KEYFRAME else "F", now, pts, len(payload))
+            self._video_q.put((ptype, payload, pts))
+        elif ptype == P.TYPE_END and payload:
+            self.end_reason = payload[0]
+
     def _net_loop(self):
         try:
-            sock = socket.create_connection((self.host, self.port), timeout=5)
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
-            self._sock = sock = P.tls_wrap(sock)
-            sock.settimeout(HANDSHAKE_TIMEOUT)
             try:
-                sock.do_handshake()
-            except (ssl.SSLError, ConnectionError):  # versions before 1.0.0 do not speak TLS
-                raise P.ProtocolError(tr("err_version"))
-            key = P.peer_key(pc_key(), sock.getpeercert(binary_form=True))
-            sock.sendall(P.build_hello(self.pc_name, key))
+                sock = self._dial()
+            except (ssl.SSLError, ConnectionError) as e:  # versions before 1.0.0 do not speak TLS
+                raise P.ProtocolError(tr("err_version")) if self._socks else e
+            cert = sock.getpeercert(binary_form=True)
+            key = P.peer_key(pc_key(), cert)
+            screen_rate = self._screen_rate()
+            sock.sendall(P.build_hello(self.pc_name, key) + P.build_message(P.PC_SCREEN_RATE, screen_rate))
             sock.settimeout(1)
             try:
                 start = b""
@@ -277,34 +393,36 @@ class StreamClient(QObject):
             if has_audio:
                 self.audio.start()
             self.connected.emit(name, has_audio and self.audio.error is None)
+            self._rec = Recorder()
 
-            last_stats = time.perf_counter()
-            received = 0
+            last_stats = last_limit = time.perf_counter()
+            limit = 0
+            lane = None
             while not self._stop.is_set():
-                ptype, pts, payload = P.read_packet(sock)
-                received += len(payload)
-                if ptype == P.TYPE_AUDIO_PCM:
-                    self.audio.feed(payload)
-                elif ptype == P.TYPE_AUDIO_OPUS:
-                    self.audio.feed(self._opus.decode(payload))
-                elif ptype == P.TYPE_PHONE_STATS and len(payload) >= P.PHONE_STATS.size:
-                    self.phone_stats = P.PHONE_STATS.unpack_from(payload)
-                elif ptype in (P.TYPE_VIDEO_CONFIG, P.TYPE_VIDEO_FRAME, P.TYPE_VIDEO_KEYFRAME):
-                    pts /= 1e6
-                    if ptype != P.TYPE_VIDEO_CONFIG:
-                        self._pacer.arrived(time.perf_counter(), pts)
-                    self._video_q.put((ptype, payload, pts))
-                elif ptype == P.TYPE_END and payload:
-                    self.end_reason = payload[0]
+                self._receive(*P.read_packet(sock))
                 now = time.perf_counter()
+                if now - last_limit >= 0.5:
+                    last_limit = now
+                    with self._merge:
+                        old, limit = limit, self._meter.bitrate() // 1000
+                        pauses = self._meter.pauses
+                    if pauses >= 2 and lane is None:
+                        lane = threading.Thread(target=self._second_lane, args=(cert, key), name="ccnc-lane", daemon=True)
+                        lane.start()
+                    if limit != old:
+                        sock.sendall(P.build_message(P.PC_BITRATE_LIMIT, limit))
+                        self._rec.add("L", now, limit)
+                    old, screen_rate = screen_rate, self._screen_rate()
+                    if screen_rate != old:
+                        sock.sendall(P.build_message(P.PC_SCREEN_RATE, screen_rate))
                 if now - last_stats >= 1.0:
                     dt = now - last_stats
                     fps = self._frames / dt
                     self._frames = 0
-                    self.stats.emit(tr("stats", fps=fps, mbps=received * 8 / dt / 1e6)
+                    self.stats.emit(tr("stats", fps=fps, mbps=self._received * 8 / dt / 1e6)
                                     + tr("stats_delay", ms=self._pacer.delay * 1000)
-                                    + self._phone_text())
-                    received = 0
+                                    + self._phone_text() + (" · 2 lanes" if lane else "") + " · REC")
+                    self._received = 0
                     last_stats = now
         except Exception as e:
             if not self._stop.is_set():
@@ -314,6 +432,8 @@ class StreamClient(QObject):
                     msg = tr("err_no_answer")
                 self.failed.emit(msg)
         finally:
+            if self._rec is not None:
+                self._rec.stop()
             self._video_q.put(None)
             if not self._stop.is_set():
                 self.disconnected.emit()
@@ -393,6 +513,8 @@ class StreamClient(QObject):
             if img is not None:
                 self._frames += 1
                 self.frame_ready.emit(img)
+                if self._rec is not None:
+                    self._rec.add("S", time.perf_counter(), pts, self._pacer.delay * 1000)
 
     def _skip_to_keyframe(self, backlog: collections.deque):
         """Even decoding cannot keep up: jump to the latest keyframe if it has already arrived."""

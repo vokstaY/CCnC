@@ -76,16 +76,19 @@ class StreamService : Service() {
         override fun onDisplayChanged(displayId: Int) {
             if (displayId != Display.DEFAULT_DISPLAY) return
             // Screen rotation: restart the encoder with the new size.
-            val size = captureSize()
-            if (size != currentSize && session != null) {
-                try {
-                    encoder?.start(size.first, size.second)
-                    currentSize = size
-                } catch (e: Exception) {
-                    Log.w(TAG, "encoder restart failed", e)
-                    session?.close()
-                }
-            }
+            if (captureSize() != currentSize) restartEncoder()
+        }
+    }
+
+    private fun restartEncoder() {
+        if (session == null) return
+        val size = captureSize()
+        try {
+            encoder?.start(size.first, size.second)
+            currentSize = size
+        } catch (e: Exception) {
+            Log.w(TAG, "encoder restart failed", e)
+            session?.close()
         }
     }
 
@@ -235,13 +238,18 @@ class StreamService : Service() {
 
     /** A known PC connects right away; for a new one we ask the user. */
     private fun requestSession(s: ClientSession) {
+        if (s.lane > 0) {
+            val current = session
+            if (current != null && !current.isClosed && current.peerKey == s.peerKey) current.addLane(s) else s.close()
+            return
+        }
         val blocked = (rejectedUntil[s.address] ?: 0) > SystemClock.elapsedRealtime()
         if (session != null || pending != null || virtualDisplay == null || s.isClosed || blocked) {
             // Already casting to another PC, or this one has just been refused.
             s.close()
             return
         }
-        s.watchDisconnect()
+        s.watch(onScreenRate = { control.post { if (session === s && encoder?.outdated == true) restartEncoder() } })
         val key = s.peerKey
         if (key in allowedPeers(this)) {
             startSession(s)
@@ -288,6 +296,8 @@ class StreamService : Service() {
             vd, dpi, refreshRate(), bitRate,
             sink = { type, pts, data, len -> s.send(type, pts, data, len) },
             onSize = { w, h -> s.sendSize(w, h) },
+            bitRateLimit = { s.bitRateLimit },
+            pcRate = { s.screenRate },
         )
         try {
             enc.start(size.first, size.second)

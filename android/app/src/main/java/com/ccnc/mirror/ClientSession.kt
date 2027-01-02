@@ -1,8 +1,6 @@
 package com.ccnc.mirror
 
-import java.io.BufferedOutputStream
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.IOException
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -10,7 +8,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 
-/** One connection from the PC program. The video and audio threads both write packets, so send() is synchronized. */
+/**
+ * One connection from the PC program, or two: see [addLane]. The video and audio threads both send packets;
+ * each lane writes them to the network in a thread of its own.
+ */
 class ClientSession private constructor(
     private val raw: Socket,
     private val socket: SSLSocket,
@@ -18,8 +19,20 @@ class ClientSession private constructor(
     private val onClosed: (ClientSession) -> Unit,
 ) {
     private val input = DataInputStream(socket.getInputStream())
-    private val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 128 * 1024))
     private val closed = AtomicBoolean(false)
+
+    private class Packet(val bytes: ByteArray) {
+        var sent = false  // at least one lane has handed it to the network
+    }
+
+    private class Lane(val raw: Socket, val socket: SSLSocket) {
+        val queue = ArrayDeque<Packet>()
+    }
+
+    private val lock = Object()  // guards the three fields below and everything in them
+    private val lanes = mutableListOf(Lane(raw, socket))
+    private var number = 0
+    private var started = false
 
     var peerName: String = unknownName
         private set
@@ -33,6 +46,10 @@ class ClientSession private constructor(
     val address: String = socket.inetAddress?.hostAddress.orEmpty()
 
     val isClosed: Boolean get() = closed.get()
+
+    /** 0 = the cast itself, 1 = a second lane for it. */
+    var lane = 0
+        private set
 
     /** Reads the PC's greeting. Returns false if it is not our program. */
     fun readHello(): Boolean {
@@ -50,6 +67,7 @@ class ClientSession private constructor(
             val key = ByteArray(Protocol.PEER_KEY_BYTES)
             input.readFully(key)
             peerKey = key.joinToString("") { "%02x".format(it) }
+            lane = input.readUnsignedByte()
             socket.soTimeout = 0
             true
         } catch (_: Exception) {
@@ -58,33 +76,71 @@ class ClientSession private constructor(
     }
 
     fun sendHello(deviceName: String, flags: Int) {
-        synchronized(out) {
-            try {
-                val name = deviceName.toByteArray(Charsets.UTF_8)
-                out.write(Protocol.MAGIC.toByteArray(Charsets.US_ASCII))
-                out.writeByte(Protocol.VERSION)
-                out.writeShort(name.size)
-                out.write(name)
-                out.writeByte(flags)
-                out.flush()
-            } catch (_: IOException) {
-                close()
-            }
+        val name = deviceName.toByteArray(Charsets.UTF_8)
+        val b = ByteBuffer.allocate(8 + name.size).put(Protocol.MAGIC.toByteArray(Charsets.US_ASCII))
+            .put(Protocol.VERSION.toByte()).putShort(name.size.toShort()).put(name).put(flags.toByte())
+        try {
+            socket.outputStream.write(b.array())
+        } catch (_: IOException) {
+            close()
+            return
+        }
+        synchronized(lock) {
+            started = true
+            lanes.forEach(::write)
         }
     }
 
-    fun send(type: Int, ptsUs: Long, data: ByteArray, len: Int) {
-        if (closed.get()) return
-        synchronized(out) {
+    /**
+     * Sends everything through [other] as well, a second connection from the same PC. When a Wi-Fi packet is
+     * missing, only its own connection stands still, and the picture goes on over the other one.
+     */
+    fun addLane(other: ClientSession) {
+        val lane = Lane(other.raw, other.socket)
+        // The voice queue again, but another stream in it, so that the two do not wait for each other's packets.
+        try { lane.raw.trafficClass = DSCP_CS7 shl 2 } catch (_: IOException) {}
+        synchronized(lock) {
+            lanes.add(lane)
+            if (started) write(lane)
+        }
+        if (isClosed) other.close()
+    }
+
+    private fun write(lane: Lane) {
+        Thread({
             try {
-                out.writeByte(type)
-                out.writeLong(ptsUs)
-                out.writeInt(len)
-                out.write(data, 0, len)
-                out.flush()
+                val out = lane.socket.outputStream
+                while (true) {
+                    val packet = synchronized(lock) {
+                        while (lane.queue.isEmpty() && !isClosed) lock.wait()
+                        if (isClosed) return@Thread
+                        lane.queue.removeFirst()
+                    }
+                    out.write(packet.bytes)
+                    synchronized(lock) {
+                        packet.sent = true
+                        lock.notifyAll()
+                    }
+                }
             } catch (_: IOException) {
-                close()
+                close()  // the other lane may have left out packets that this one had promised to deliver
             }
+        }, "ccnc-lane").start()
+    }
+
+    /** Returns when one of the lanes has handed the packet to the network, so a slow network blocks the caller. */
+    fun send(type: Int, ptsUs: Long, data: ByteArray, len: Int) {
+        synchronized(lock) {
+            val b = ByteBuffer.allocate(HEADER_BYTES + len)
+                .putInt(number++).put(type.toByte()).putLong(ptsUs).putInt(len).put(data, 0, len)
+            val packet = Packet(b.array())
+            for (lane in lanes) {
+                lane.queue.addLast(packet)
+                // This lane is stuck: when it recovers, it need not repeat what the other one has already sent.
+                while (lane.queue.size > MAX_BEHIND && lane.queue.first().sent) lane.queue.removeFirst()
+            }
+            lock.notifyAll()
+            while (!packet.sent && !isClosed) lock.wait()
         }
     }
 
@@ -113,11 +169,32 @@ class ClientSession private constructor(
         try { t.join(timeoutMs) } catch (_: InterruptedException) {}
     }
 
-    /** Waits until the PC closes the connection (the PC sends nothing after the greeting). */
-    fun watchDisconnect() {
+    /** Bits per second that the network can carry according to the PC, 0 if it sees no limit. */
+    @Volatile
+    var bitRateLimit = 0
+        private set
+
+    /** Refresh rate of the PC's screen in Hz, 0 until the PC has told it. */
+    @Volatile
+    var screenRate = 0
+        private set
+
+    /** Reads the PC's messages until it closes the connection. [onScreenRate]: [screenRate] has changed. */
+    fun watch(onScreenRate: () -> Unit) {
         Thread({
             try {
-                while (input.read() >= 0) { /* ignore */ }
+                while (true) {
+                    val type = input.read()
+                    if (type < 0) break
+                    val value = input.readInt()
+                    when (type) {
+                        Protocol.PC_BITRATE_LIMIT -> bitRateLimit = value.coerceIn(0, MAX_LIMIT_KBPS) * 1000
+                        Protocol.PC_SCREEN_RATE -> {
+                            screenRate = value
+                            onScreenRate()
+                        }
+                    }
+                }
             } catch (_: Exception) {
             }
             close()
@@ -127,7 +204,11 @@ class ClientSession private constructor(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         // Close the TCP socket first: closing TLS wants to say goodbye and would wait for a stuck network.
-        for (s in listOf(raw, socket)) {
+        val all = synchronized(lock) {
+            lock.notifyAll()
+            lanes.toList()
+        }
+        for (s in all.map { it.raw } + all.map { it.socket }) {
             try {
                 s.close()
             } catch (_: Exception) {
@@ -137,15 +218,23 @@ class ClientSession private constructor(
     }
 
     companion object {
+        private const val MAX_LIMIT_KBPS = 1_000_000
         private const val HELLO_TIMEOUT_MS = 5000
         private const val SEND_BUFFER_BYTES = 64 * 1024
-        private const val DSCP_AF41 = 34  // RFC 8325: multimedia conferencing
+        private const val HEADER_BYTES = 17
+        private const val MAX_BEHIND = 10  // packets; there are about 110 a second
+
+        // Wi-Fi puts both into the voice queue (WMM access category AC_VO), as streams 6 and 7.
+        private const val DSCP_CS6 = 48
+        private const val DSCP_CS7 = 56
 
         /** Encrypts a new connection. Throws if the other side does not speak TLS. */
         fun open(raw: Socket, tls: SSLContext, unknownName: String, onClosed: (ClientSession) -> Unit): ClientSession {
             raw.tcpNoDelay = true
-            // Ask Wi-Fi to treat this as video (WMM access category AC_VI), ahead of ordinary downloads.
-            try { raw.trafficClass = DSCP_AF41 shl 2 } catch (_: IOException) {}
+            // When a Wi-Fi packet is missing, the receiver holds back everything that follows it in the same
+            // queue, hoping that it still comes: about 0.1 s in the ordinary and video queues, much less in the
+            // voice one. Measured on a 2.4 GHz router: 1.3 to 1.5 such pauses a second in the first two, 0.2 here.
+            try { raw.trafficClass = DSCP_CS6 shl 2 } catch (_: IOException) {}
             // About 0.1 s of video. A bigger queue only adds delay and hides a slow network from BitrateControl.
             raw.sendBufferSize = SEND_BUFFER_BYTES
             raw.soTimeout = HELLO_TIMEOUT_MS

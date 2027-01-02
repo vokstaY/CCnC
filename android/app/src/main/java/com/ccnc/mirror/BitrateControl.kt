@@ -3,6 +3,7 @@ package com.ccnc.mirror
 /**
  * Fits the video bitrate to the network. The socket buffer is small (see [ClientSession]), so when the
  * network cannot keep up, sending a frame blocks. Often blocked: send less. No blocking for a while: try more.
+ * The PC also sees short pauses that the buffer hides, and tells us the most the network can carry.
  */
 class BitrateControl(private val max: Int) {
     var bitRate = max
@@ -20,8 +21,11 @@ class BitrateControl(private val max: Int) {
     var busyPercent = 0
         private set
 
-    /** A frame of [size] bytes took [tookMs] to send. Returns true if [bitRate] has changed. */
-    fun onSent(nowMs: Long, tookMs: Long, size: Int): Boolean {
+    /**
+     * A frame of [size] bytes took [tookMs] to send, and the PC allows [limit] bit/s (0 = no limit).
+     * Returns true if [bitRate] has changed.
+     */
+    fun onSent(nowMs: Long, tookMs: Long, size: Int, limit: Int): Boolean {
         if (windowStart == 0L) windowStart = nowMs - tookMs
         blocked += tookMs
         bytes += size
@@ -42,6 +46,7 @@ class BitrateControl(private val max: Int) {
             bitRate = minOf(max, bitRate / 4 * 5)
             lastRaise = nowMs
         }
+        if (limit > 0) bitRate = minOf(bitRate, maxOf(limit, min))
         return bitRate != old
     }
 

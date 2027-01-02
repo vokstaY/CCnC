@@ -56,14 +56,16 @@ def phone():
     print("ready", flush=True)
     conn, _ = server.accept()
     conn = tls.wrap_socket(conn, server_side=True)
-    conn.recv(1000)
+    hello = conn.recv(1000)
+    rate = round(float(os.environ.get("CCNC_REFRESH_RATE", 60)))
+    assert hello.endswith(struct.pack(">Bi", P.PC_SCREEN_RATE, rate)), "the PC must tell the refresh rate of its screen"
     conn.sendall(P.MAGIC + struct.pack(">BH", P.VERSION, 1) + b"x" + b"\0")
     rnd, start = random.Random(1), time.perf_counter() + 0.3
     for i, (key, data) in enumerate(packets):
         delay = rnd.uniform(0, 0.012)  # Wi-Fi
         time.sleep(max(0.0, start + i / FPS + delay - time.perf_counter()))
         kind = P.TYPE_VIDEO_KEYFRAME if key else P.TYPE_VIDEO_FRAME
-        conn.sendall(P.PACKET_HEADER.pack(kind, 10**9 + i * 10**6 // FPS, len(data)) + data)
+        conn.sendall(P.PACKET_HEADER.pack(i, kind, 10**9 + i * 10**6 // FPS, len(data)) + data)
     time.sleep(0.5)
     conn.close()
 
