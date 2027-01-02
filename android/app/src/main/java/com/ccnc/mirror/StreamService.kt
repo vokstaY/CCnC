@@ -287,9 +287,14 @@ class StreamService : Service() {
 
         val size = captureSize()
         currentSize = size
+        val probe = TestProbe(applicationContext, s)
         val enc = ScreenEncoder(
             vd, dpi, refreshRate(), bitRate,
-            sink = { type, pts, data, len -> s.send(type, pts, data, len) },
+            sink = { type, pts, data, len ->
+                val start = SystemClock.elapsedRealtime()
+                s.send(type, pts, data, len)
+                if (type != Protocol.TYPE_VIDEO_CONFIG) probe.onFrame(pts, SystemClock.elapsedRealtime() - start)
+            },
             onSize = { w, h -> s.sendSize(w, h) },
             bitRateLimit = { s.bitRateLimit },
             pcRate = { s.screenRate },
@@ -304,6 +309,7 @@ class StreamService : Service() {
         }
         encoder = enc
         Thread({ statsLoop(s, enc) }, "ccnc-stats").start()
+        probe.start()
 
         if (audioEnabled) {
             val projection = projection ?: return

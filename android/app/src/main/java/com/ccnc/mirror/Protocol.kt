@@ -32,6 +32,7 @@ object Protocol {
     const val TYPE_END = 6            // u8 reason: the phone ended the cast itself
     const val TYPE_AUDIO_OPUS = 7     // one Opus packet, 48 kHz, stereo
     const val TYPE_PHONE_STATS = 8    // see [ClientSession.sendStats]
+    const val TYPE_TEST = 99          // test builds only, see [TestProbe]
 
     const val PC_BITRATE_LIMIT = 1    // from the PC: the most the network can carry, kbps; 0 = no limit
     const val PC_SCREEN_RATE = 2      // from the PC: refresh rate of its screen, Hz

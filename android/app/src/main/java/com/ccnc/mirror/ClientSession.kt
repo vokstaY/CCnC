@@ -88,6 +88,11 @@ class ClientSession private constructor(
         }
     }
 
+    /** Test builds only. */
+    fun setTrafficClass(dscp: Int) {
+        try { raw.trafficClass = dscp shl 2 } catch (_: IOException) {}
+    }
+
     fun sendSize(width: Int, height: Int) {
         val b = ByteArray(8)
         for (i in 0 until 4) b[i] = (width ushr (24 - 8 * i)).toByte()
