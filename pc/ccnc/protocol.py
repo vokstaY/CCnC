@@ -8,7 +8,7 @@ import struct
 from .i18n import tr
 
 MAGIC = b"CCNC"
-VERSION = 3
+VERSION = 4
 PEER_KEY_BYTES = 16
 STREAM_PORT = 27183
 DISCOVERY_PORT = 27184
@@ -32,7 +32,7 @@ END_LOCKED = 1  # the phone was locked and Android stopped the cast
 AUDIO_SAMPLE_RATE = 48000
 AUDIO_CHANNELS = 2
 
-PACKET_HEADER = struct.Struct(">BqI")  # type, ptsUs, len
+PACKET_HEADER = struct.Struct(">IBqI")  # number, type, ptsUs, len
 PHONE_STATS = struct.Struct(">6i")  # Wi-Fi MHz (0: no Wi-Fi), dBm, link Mbps, encoder fps, kbps, % waiting
 MAX_PACKET = 16 * 1024 * 1024
 
@@ -75,10 +75,13 @@ def peer_key(pc_key: bytes, phone_cert: bytes) -> bytes:
     return hmac.new(pc_key, hashlib.sha256(phone_cert).digest(), hashlib.sha256).digest()[:PEER_KEY_BYTES]
 
 
-def build_hello(name: str, peer_key: bytes) -> bytes:
-    """peer_key is this PC's permanent key: the phone uses it to recognise a PC it already allowed."""
+def build_hello(name: str, peer_key: bytes, lane: int = 0) -> bytes:
+    """peer_key is this PC's permanent key: the phone uses it to recognise a PC it already allowed.
+
+    lane 1 is a second connection that gets the same packets as the first one; the phone does not answer it.
+    """
     raw = name.encode("utf-8")[:200]
-    return MAGIC + struct.pack(">BH", VERSION, len(raw)) + raw + peer_key
+    return MAGIC + struct.pack(">BH", VERSION, len(raw)) + raw + peer_key + bytes([lane])
 
 
 def build_message(kind: int, value: int) -> bytes:
@@ -91,15 +94,16 @@ def read_hello(sock: socket.socket, start: bytes = b"") -> tuple[str, int]:
     if start + recv_exact(sock, 4 - len(start)) != MAGIC:
         raise ProtocolError(tr("err_not_ccnc"))
     version, name_len = struct.unpack(">BH", recv_exact(sock, 3))
-    if version < 1:
+    if version != VERSION:
         raise ProtocolError(tr("err_version"))
     name = recv_exact(sock, name_len).decode("utf-8", "replace")
     (flags,) = struct.unpack(">B", recv_exact(sock, 1))
     return name, flags
 
 
-def read_packet(sock: socket.socket) -> tuple[int, int, bytes]:
-    ptype, pts, length = PACKET_HEADER.unpack(recv_exact(sock, PACKET_HEADER.size))
+def read_packet(sock: socket.socket) -> tuple[int, int, int, bytes]:
+    """Returns (number, type, ptsUs, payload). The packets of both lanes have the same numbers."""
+    number, ptype, pts, length = PACKET_HEADER.unpack(recv_exact(sock, PACKET_HEADER.size))
     if length > MAX_PACKET:
         raise ProtocolError(tr("err_data"))
-    return ptype, pts, recv_exact(sock, length)
+    return number, ptype, pts, recv_exact(sock, length)

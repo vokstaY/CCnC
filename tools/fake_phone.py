@@ -6,6 +6,7 @@ CCNC_FAKE_BURST=1: 90 frames at once (the network "hung"), then the screen is st
 CCNC_FAKE_LOCK=1: at the end, report that the phone was locked.
 Answers discovery, sends a test H.264 picture and a 440 Hz tone.
 """
+import itertools
 import math
 import os
 import socket
@@ -52,17 +53,24 @@ def discovery_responder():
             s.sendto(f"CCNC!|{NAME}|{P.STREAM_PORT}|0".encode(), addr)
 
 
-def send(conn, lock, ptype, pts, payload):
+def send(conn, lock, *packets):
+    """Each packet is (type, pts, payload)."""
     with lock:
-        conn.sendall(P.PACKET_HEADER.pack(ptype, pts, len(payload)) + payload)
+        conn.sendall(b"".join(P.PACKET_HEADER.pack(next(numbers), t, pts, len(data)) + data for t, pts, data in packets))
 
 
 def serve(conn, frames_limit=None):
+    global numbers
+    numbers = itertools.count()
     f = conn.makefile("rb")
     assert f.read(4) == P.MAGIC
     _v, n = struct.unpack(">BH", f.read(3))
     print("PC connected:", f.read(n).decode())
     assert len(f.read(P.PEER_KEY_BYTES)) == P.PEER_KEY_BYTES
+    if f.read(1) != b"\0":  # this phone is busy with the first lane and refuses the second
+        f.close()
+        conn.close()
+        return
     time.sleep(float(os.environ.get("CCNC_FAKE_DELAY", "0")))
     if os.environ.get("CCNC_FAKE_REJECT"):
         f.close()
@@ -87,9 +95,9 @@ def serve(conn, frames_limit=None):
             t += n
             try:
                 for pkt in opus.encode(frame):
-                    send(conn, lock, P.TYPE_AUDIO_OPUS, 0, bytes(pkt))
+                    send(conn, lock, (P.TYPE_AUDIO_OPUS, 0, bytes(pkt)))
                 if t % 48000 < n:
-                    send(conn, lock, P.TYPE_PHONE_STATS, 0, P.PHONE_STATS.pack(5180, -55, 433, 30, 8000, 2))
+                    send(conn, lock, (P.TYPE_PHONE_STATS, 0, P.PHONE_STATS.pack(5180, -55, 433, 30, 8000, 2)))
             except OSError:
                 break
             time.sleep(n / 48000)
@@ -100,7 +108,7 @@ def serve(conn, frames_limit=None):
     enc.width, enc.height, enc.pix_fmt = w, h, "yuv420p"
     enc.time_base = Fraction(1, 30)
     enc.options = {"tune": "zerolatency", "preset": "ultrafast", "g": "1000" if os.environ.get("CCNC_FAKE_BURST") else "60"}
-    send(conn, lock, P.TYPE_VIDEO_SIZE, 0, struct.pack(">ii", w, h))
+    send(conn, lock, (P.TYPE_VIDEO_SIZE, 0, struct.pack(">ii", w, h)))
     i = 0
     burst = [] if os.environ.get("CCNC_FAKE_BURST") else None
     try:
@@ -114,20 +122,19 @@ def serve(conn, frames_limit=None):
             for pkt in enc.encode(frame):
                 t = P.TYPE_VIDEO_KEYFRAME if pkt.is_keyframe else P.TYPE_VIDEO_FRAME
                 if burst is None:
-                    send(conn, lock, t, i, bytes(pkt))
+                    send(conn, lock, (t, i, bytes(pkt)))
                 else:
-                    burst.append(P.PACKET_HEADER.pack(t, i, pkt.size) + bytes(pkt))
+                    burst.append((t, i, bytes(pkt)))
             i += 1
             if burst is not None:
                 if i < BURST_FRAMES:
                     continue
-                with lock:
-                    conn.sendall(b"".join(burst))
+                send(conn, lock, *burst)
                 time.sleep(60)
                 break
             time.sleep(1 / 30)
         if os.environ.get("CCNC_FAKE_LOCK"):
-            send(conn, lock, P.TYPE_END, 0, bytes([P.END_LOCKED]))
+            send(conn, lock, (P.TYPE_END, 0, bytes([P.END_LOCKED])))
     except OSError:
         pass
     stop.set()

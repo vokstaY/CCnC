@@ -238,6 +238,11 @@ class StreamService : Service() {
 
     /** A known PC connects right away; for a new one we ask the user. */
     private fun requestSession(s: ClientSession) {
+        if (s.lane > 0) {
+            val current = session
+            if (current != null && !current.isClosed && current.peerKey == s.peerKey) current.addLane(s) else s.close()
+            return
+        }
         val blocked = (rejectedUntil[s.address] ?: 0) > SystemClock.elapsedRealtime()
         if (session != null || pending != null || virtualDisplay == null || s.isClosed || blocked) {
             // Already casting to another PC, or this one has just been refused.

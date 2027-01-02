@@ -1,6 +1,7 @@
 """End-to-end test of the PC client against a simulated phone (tools/fake_phone.py)."""
 import os
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -9,10 +10,10 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "pc"))
+sys.path[:0] = [str(ROOT / "pc"), str(ROOT / "tools")]
 
 import numpy as np  # noqa: E402
-from PySide6.QtCore import QCoreApplication, QTimer  # noqa: E402
+from PySide6.QtCore import QCoreApplication, Qt, QTimer  # noqa: E402
 
 from ccnc import protocol as P  # noqa: E402
 from ccnc.discovery import discover  # noqa: E402
@@ -109,6 +110,49 @@ def test_network_meter():
     assert 2_500_000 < limit < 4_500_000, limit
 
 
+def test_second_lane(refuse: bool = False):
+    """Each connection stands still for 0.11 s twice a second. With two of them the picture never stops."""
+    from fake_phone import tls_context
+
+    frames, tls = 300, tls_context()
+    srv = socket.create_server(("127.0.0.1", 0))
+    start = time.perf_counter() + 0.5
+
+    def phone(lane: int):
+        conn = tls.wrap_socket(srv.accept()[0], server_side=True)
+        hello = conn.recv(1000)
+        assert hello[7 + 2 + P.PEER_KEY_BYTES] == lane, hello
+        if lane == 0:
+            threading.Thread(target=phone, args=(1,), daemon=True).start()
+            conn.sendall(P.MAGIC + struct.pack(">BH", P.VERSION, 1) + b"x" + b"\0")
+        elif refuse:
+            conn.close()
+            return
+        first = max(0, int((time.perf_counter() - start) * 60))  # the second lane joins in the middle
+        for i in range(first, frames):
+            due = start + i / 60
+            phase = (due + lane * 0.25) % 0.5
+            time.sleep(max(0.0, due + max(0.0, 0.11 - phase) - time.perf_counter()))
+            conn.sendall(P.PACKET_HEADER.pack(i, P.TYPE_VIDEO_FRAME, int(due * 1e6), 3000) + bytes(3000))
+        time.sleep(0.5)
+        conn.close()
+
+    threading.Thread(target=phone, args=(0,), daemon=True).start()
+    client = StreamClient("127.0.0.1", srv.getsockname()[1], pc_name="pc")
+    seen, arrived = [], client._meter.arrived
+    client._meter.arrived = lambda now, pts, size: (seen.append((now, round((pts - start) * 60))), arrived(now, pts, size))
+    done = threading.Event()
+    client.disconnected.connect(done.set, Qt.ConnectionType.DirectConnection)
+    client.start()
+    done.wait(10)
+    client.stop()
+    srv.close()
+    numbers = [i for _, i in seen]
+    assert numbers == list(range(frames)), ("every frame once and in order", len(numbers), numbers[:3], numbers[-3:])
+    pauses = [b - a for (a, _), (b, i) in zip(seen, seen[1:]) if b - a > 0.07 and i > 150]
+    assert len(pauses) >= 3 if refuse else not pauses, pauses
+
+
 def test_pc_key_is_stable():
     assert pc_key() == pc_key() and len(pc_key()) == 16
 
@@ -183,6 +227,8 @@ if __name__ == "__main__":
     test_last_frame_after_burst()
     test_pacer()
     test_network_meter()
+    test_second_lane()
+    test_second_lane(refuse=True)
     test_pc_key_is_stable()
     test_connection_is_encrypted()
     test_key_differs_for_every_phone()
